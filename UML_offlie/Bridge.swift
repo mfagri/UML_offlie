@@ -132,12 +132,20 @@ class Bridge: ObservableObject {
             
             LogManager.shared.addLog("Parsed \(elements.count) elements", category: "Bridge", type: .success)
             
-            // 3. Post-Process: Fix Layout Overlaps
-            let fixedElements = resolveOverlaps(elements)
+            // 3. Post-Process: Normalize layout (enforce proper dimensions and spacing)
+            let normalizedElements = normalizeLayout(elements)
             
-            // 4. Post-Process: Auto-Connect Sequential Nodes
-            // If we have a vertical stack of nodes but no arrows, connect them!
-            let finalElements = autoConnectNodes(fixedElements)
+            // 4. Post-Process: Fix Layout Overlaps
+            let fixedElements = resolveOverlaps(normalizedElements)
+            
+            // 5. Rebuild arrows based on final node positions (after overlap fix)
+            let nodes = fixedElements.filter { ["rectangle", "diamond"].contains($0.type) }
+            let arrows = fixedElements.filter { $0.type == "arrow" }
+            let connections = detectConnections(nodes: nodes, arrows: arrows)
+            let freshArrows = rebuildArrows(nodes: nodes, connections: connections)
+            
+            // 6. Auto-Connect Sequential Nodes
+            let finalElements = autoConnectNodes(nodes + freshArrows)
             
             updateScene(with: finalElements)
             
@@ -216,33 +224,54 @@ class Bridge: ObservableObject {
         return processed
     }
     
-    /// A smart layout fixer that pushes overlapping elements down and moves their attached arrows.
-
+    /// Resolves overlapping nodes by pushing them apart.
+    /// Only pushes nodes that ACTUALLY overlap in both X and Y dimensions,
+    /// so side-by-side nodes in multi-column layouts are not disturbed.
     private func resolveOverlaps(_ elements: [ExcalidrawElement]) -> [ExcalidrawElement] {
         var processed = elements
         
-        // Separate nodes from arrows
         let nodesIndices = processed.indices
             .filter { ["rectangle", "diamond"].contains(processed[$0].type) }
-            .sorted { (processed[$0].y ?? 0) < (processed[$1].y ?? 0) }
         
         guard nodesIndices.count >= 2 else { return processed }
         
-        let padding: Double = 20.0
+        let padding: Double = 30.0
         
-        // Single pass: ensure each node starts below the previous one + padding
-        // This prevents the O(n²) cascade that pushed elements to y=5000+
-        for i in 1..<nodesIndices.count {
-            let prevIdx = nodesIndices[i - 1]
-            let currIdx = nodesIndices[i]
-            
-            let prevBottom = (processed[prevIdx].y ?? 0) + (processed[prevIdx].height ?? 60)
-            let currTop = processed[currIdx].y ?? 0
-            
-            if currTop < prevBottom + padding {
-                let pushDown = (prevBottom + padding) - currTop
-                processed[currIdx].y = currTop + pushDown
+        // Compare all node pairs and push apart if they overlap in BOTH X and Y
+        // Use simple iterative approach (max 3 passes to settle)
+        for _ in 0..<3 {
+            var moved = false
+            for i in 0..<nodesIndices.count {
+                for j in (i+1)..<nodesIndices.count {
+                    let idxA = nodesIndices[i]
+                    let idxB = nodesIndices[j]
+                    
+                    let ax = processed[idxA].x ?? 0
+                    let ay = processed[idxA].y ?? 0
+                    let aw = processed[idxA].width ?? 200
+                    let ah = processed[idxA].height ?? 80
+                    
+                    let bx = processed[idxB].x ?? 0
+                    let by = processed[idxB].y ?? 0
+                    let bw = processed[idxB].width ?? 200
+                    let bh = processed[idxB].height ?? 80
+                    
+                    // Check horizontal overlap (with padding)
+                    let xOverlap = ax < bx + bw + padding && bx < ax + aw + padding
+                    // Check vertical overlap (with padding)
+                    let yOverlap = ay < by + bh + padding && by < ay + ah + padding
+                    
+                    if xOverlap && yOverlap {
+                        // They truly overlap in 2D — push the lower one down
+                        let pushTo = ay + ah + padding
+                        if by < pushTo {
+                            processed[idxB].y = pushTo
+                            moved = true
+                        }
+                    }
+                }
             }
+            if !moved { break }
         }
         
         return processed
@@ -250,6 +279,425 @@ class Bridge: ObservableObject {
     
     /// Maximum number of canvas elements to keep in memory
     private static let maxCanvasElements = 80
+    
+    // MARK: - Layout Normalization
+    
+    /// Minimum node dimensions
+    private static let minNodeWidth: Double = 200
+    private static let minNodeHeight: Double = 80
+    private static let minDiamondWidth: Double = 160
+    private static let minDiamondHeight: Double = 120
+    
+    /// Spacing between elements
+    private static let verticalGap: Double = 50
+    private static let horizontalGap: Double = 60
+    private static let columnWidth: Double = 260
+    
+    /// Runs the full re-layout pipeline on whatever is currently on canvas:
+    /// normalize → resolve overlaps → rebuild arrows → auto-connect → update scene.
+    /// Call this after merging elements from different sources.
+    func reLayoutAll() {
+        guard canvasElements.count >= 2 else { return }
+        
+        // Phase 1: Normalize (fixes dimensions, detects topology, re-lays out, rebuilds arrows)
+        var elements = normalizeLayout(canvasElements)
+        
+        // Phase 2: Resolve overlaps (only pushes nodes that truly overlap in 2D)
+        elements = resolveOverlaps(elements)
+        
+        // Phase 3: Rebuild arrows based on FINAL node positions (after overlap fix)
+        let nodes = elements.filter { ["rectangle", "diamond"].contains($0.type) }
+        let arrows = elements.filter { $0.type == "arrow" }
+        let connections = detectConnections(nodes: nodes, arrows: arrows)
+        let freshArrows = rebuildArrows(nodes: nodes, connections: connections)
+        
+        // Phase 4: Auto-connect any remaining unlinked sequential nodes
+        var finalElements = autoConnectNodes(nodes + freshArrows)
+        
+        updateScene(with: finalElements)
+        LogManager.shared.addLog("Re-laid out \(canvasElements.count) elements", category: "Bridge", type: .success)
+    }
+    
+    /// Normalizes the layout: enforces minimum dimensions, proper spacing,
+    /// detects topology from existing arrows, and rebuilds everything cleanly.
+    func normalizeLayout(_ elements: [ExcalidrawElement]) -> [ExcalidrawElement] {
+        // 1. Separate nodes and arrows
+        var nodes = elements.filter { ["rectangle", "diamond"].contains($0.type) }
+        let arrows = elements.filter { $0.type == "arrow" }
+        
+        // 1.5 Dedup: Remove nodes with duplicate labels (LLM often repeats)
+        var seenLabels = Set<String>()
+        nodes = nodes.filter { node in
+            guard let label = node.label?.lowercased().trimmingCharacters(in: .whitespaces),
+                  !label.isEmpty else { return true } // keep unlabeled nodes
+            if seenLabels.contains(label) { return false }
+            seenLabels.insert(label)
+            return true
+        }
+        
+        guard nodes.count >= 2 else {
+            // Still enforce minimum dimensions even for 1 node
+            for i in nodes.indices {
+                enforceMinDimensions(&nodes[i])
+                fixColorContrast(&nodes[i])
+            }
+            return nodes + arrows
+        }
+        
+        // 2. Enforce minimum dimensions and fix color contrast on all nodes
+        for i in nodes.indices {
+            enforceMinDimensions(&nodes[i])
+            fixColorContrast(&nodes[i])
+        }
+        
+        // 3. Detect topology: which node connects to which via arrows
+        //    Build adjacency list from arrow positions
+        let connections = detectConnections(nodes: nodes, arrows: arrows)
+        
+        // 4. Determine layout style:
+        //    - Multi-column if the LLM used 3+ distinct X buckets, OR
+        //    - Multi-column if there are 5+ nodes (auto-spread for readability)
+        let uniqueXBuckets = Set(elements.filter { ["rectangle", "diamond"].contains($0.type) }
+            .compactMap { $0.x.map { Int($0 / 60) } })
+        let isMultiColumn = uniqueXBuckets.count >= 3 || nodes.count >= 5
+        
+        // 5. Re-layout nodes
+        if isMultiColumn {
+            layoutMultiColumn(&nodes, connections: connections)
+        } else {
+            layoutVerticalFlow(&nodes)
+        }
+        
+        // 6. Rebuild arrows from topology
+        let newArrows = rebuildArrows(nodes: nodes, connections: connections)
+        
+        return nodes + newArrows
+    }
+    
+    /// Enforces minimum width/height on a node.
+    private func enforceMinDimensions(_ node: inout ExcalidrawElement) {
+        if node.type == "diamond" {
+            node.width = max(node.width ?? 0, Self.minDiamondWidth)
+            node.height = max(node.height ?? 0, Self.minDiamondHeight)
+        } else {
+            node.width = max(node.width ?? 0, Self.minNodeWidth)
+            node.height = max(node.height ?? 0, Self.minNodeHeight)
+        }
+        // Scale up for long labels — use 12px per character for more readable sizing
+        if let label = node.label {
+            let labelLen = Double(label.count)
+            let neededWidth = labelLen * 12 + 48
+            node.width = max(node.width ?? 0, neededWidth)
+            // If label is very long, bump height too
+            if labelLen > 20 {
+                let neededHeight = (node.type == "diamond") ? Self.minDiamondHeight + 20 : Self.minNodeHeight + 20
+                node.height = max(node.height ?? 0, neededHeight)
+            }
+        }
+    }
+    
+    /// Fixes color contrast: if strokeColor is the same as backgroundColor,
+    /// separate them so labels are visible. Uses a themed palette instead.
+    private func fixColorContrast(_ node: inout ExcalidrawElement) {
+        let stroke = (node.strokeColor ?? "#000000").trimmingCharacters(in: CharacterSet(charactersIn: "#")).lowercased()
+        let bg = (node.backgroundColor ?? "transparent").trimmingCharacters(in: CharacterSet(charactersIn: "#")).lowercased()
+        
+        // Skip if bg is transparent — no contrast issue
+        guard bg != "transparent" else { return }
+        
+        // If stroke == background, they're the same color → text invisible
+        if stroke == bg {
+            // Determine if the color is dark or light
+            let brightness = hexBrightness(stroke)
+            if brightness < 0.5 {
+                // Dark color: keep it as stroke, use a light tinted version for background
+                node.backgroundColor = lightenHex(stroke)
+            } else {
+                // Light color: keep it as background, use a dark version for stroke
+                node.strokeColor = darkenHex(stroke)
+            }
+        }
+    }
+    
+    /// Approximate perceived brightness (0=dark, 1=light) from a 6-char hex string.
+    private func hexBrightness(_ hex: String) -> Double {
+        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard clean.count >= 6 else { return 0.5 }
+        let scanner = Scanner(string: clean)
+        var rgb: UInt64 = 0
+        scanner.scanHexInt64(&rgb)
+        let r = Double((rgb >> 16) & 0xFF) / 255.0
+        let g = Double((rgb >> 8) & 0xFF) / 255.0
+        let b = Double(rgb & 0xFF) / 255.0
+        return 0.299 * r + 0.587 * g + 0.114 * b
+    }
+    
+    /// Creates a lighter tinted version of a hex color for backgrounds.
+    private func lightenHex(_ hex: String) -> String {
+        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard clean.count >= 6 else { return "#dbeafe" }
+        let scanner = Scanner(string: clean)
+        var rgb: UInt64 = 0
+        scanner.scanHexInt64(&rgb)
+        let r = min(255, Int((rgb >> 16) & 0xFF) + 160)
+        let g = min(255, Int((rgb >> 8) & 0xFF) + 160)
+        let b = min(255, Int(rgb & 0xFF) + 160)
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+    
+    /// Creates a darker version of a hex color for strokes.
+    private func darkenHex(_ hex: String) -> String {
+        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard clean.count >= 6 else { return "#1e293b" }
+        let scanner = Scanner(string: clean)
+        var rgb: UInt64 = 0
+        scanner.scanHexInt64(&rgb)
+        let r = max(0, Int((rgb >> 16) & 0xFF) - 100)
+        let g = max(0, Int((rgb >> 8) & 0xFF) - 100)
+        let b = max(0, Int(rgb & 0xFF) - 100)
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+    
+    /// Detects connections between nodes based on arrow positions.
+    /// Returns array of (fromIndex, toIndex) pairs.
+    func detectConnections(nodes: [ExcalidrawElement], arrows: [ExcalidrawElement]) -> [(from: Int, to: Int, label: String?)] {
+        var connections: [(from: Int, to: Int, label: String?)] = []
+        
+        for arrow in arrows {
+            guard let points = arrow.points, points.count >= 2 else { continue }
+            
+            let startX = (arrow.x ?? 0) + points[0][0]
+            let startY = (arrow.y ?? 0) + points[0][1]
+            let endX = (arrow.x ?? 0) + points.last![0]
+            let endY = (arrow.y ?? 0) + points.last![1]
+            
+            // Find closest node to start point
+            let fromIdx = closestNodeIndex(to: CGPoint(x: startX, y: startY), nodes: nodes)
+            // Find closest node to end point
+            let toIdx = closestNodeIndex(to: CGPoint(x: endX, y: endY), nodes: nodes)
+            
+            if let from = fromIdx, let to = toIdx, from != to {
+                // Avoid duplicate connections
+                if !connections.contains(where: { $0.from == from && $0.to == to }) {
+                    connections.append((from: from, to: to, label: arrow.label))
+                }
+            }
+        }
+        
+        return connections
+    }
+    
+    /// Returns the index of the node closest to a given point.
+    func closestNodeIndex(to point: CGPoint, nodes: [ExcalidrawElement]) -> Int? {
+        var bestIdx: Int? = nil
+        var bestDist = Double.infinity
+        
+        for (i, node) in nodes.enumerated() {
+            let cx = (node.x ?? 0) + (node.width ?? 100) / 2
+            let cy = (node.y ?? 0) + (node.height ?? 60) / 2
+            let dist = hypot(point.x - cx, point.y - cy)
+            if dist < bestDist {
+                bestDist = dist
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+    
+    /// Lays out nodes in a single centered vertical flow with proper spacing.
+    private func layoutVerticalFlow(_ nodes: inout [ExcalidrawElement]) {
+        // Sort by original Y to preserve LLM's intended order
+        let sortedIndices = nodes.indices.sorted { (nodes[$0].y ?? 0) < (nodes[$1].y ?? 0) }
+        
+        // Find the widest node to center everything
+        let maxWidth = nodes.map { $0.width ?? Self.minNodeWidth }.max() ?? Self.minNodeWidth
+        let centerX = 200.0 // anchor X
+        var currentY = 60.0 // start Y
+        
+        for idx in sortedIndices {
+            let w = nodes[idx].width ?? Self.minNodeWidth
+            nodes[idx].x = centerX + (maxWidth - w) / 2 // center-align
+            nodes[idx].y = currentY
+            currentY += (nodes[idx].height ?? Self.minNodeHeight) + Self.verticalGap
+        }
+    }
+    
+    /// Lays out nodes in a multi-column grid, using topology (connections) to
+    /// assign tiers/rows. Root nodes (no incoming arrows) go in tier 0; nodes
+    /// they point to go in tier 1, etc. Nodes within the same tier are placed
+    /// side-by-side horizontally.
+    private func layoutMultiColumn(_ nodes: inout [ExcalidrawElement], connections: [(from: Int, to: Int, label: String?)]) {
+        guard nodes.count >= 2 else { return layoutVerticalFlow(&nodes) }
+        
+        // ── Build tier assignment from topology ──
+        // tier[i] = row index for node i (0 = top row)
+        var tier = Array(repeating: 0, count: nodes.count)
+        
+        if !connections.isEmpty {
+            // BFS-style: root nodes (no incoming edge) start at tier 0
+            var incoming = Array(repeating: false, count: nodes.count)
+            var children: [[Int]] = Array(repeating: [], count: nodes.count)
+            
+            for c in connections {
+                guard nodes.indices.contains(c.from), nodes.indices.contains(c.to) else { continue }
+                incoming[c.to] = true
+                children[c.from].append(c.to)
+            }
+            
+            // Roots = nodes with no incoming edge
+            var queue: [Int] = []
+            for i in nodes.indices {
+                if !incoming[i] { queue.append(i); tier[i] = 0 }
+            }
+            // If everything has incoming edges (cycle), just use first node
+            if queue.isEmpty { queue.append(0) }
+            
+            var visited = Set(queue)
+            var head = 0
+            while head < queue.count {
+                let node = queue[head]; head += 1
+                for child in children[node] {
+                    if !visited.contains(child) {
+                        tier[child] = tier[node] + 1
+                        visited.insert(child)
+                        queue.append(child)
+                    }
+                }
+            }
+            // Any unreached nodes get placed in the last tier + 1
+            let maxTier = tier.max() ?? 0
+            for i in nodes.indices where !visited.contains(i) {
+                tier[i] = maxTier + 1
+            }
+        } else {
+            // No connections: fall back to row-of-3 grid based on Y sort
+            let sorted = nodes.indices.sorted { (nodes[$0].y ?? 0) < (nodes[$1].y ?? 0) }
+            for (pos, idx) in sorted.enumerated() {
+                tier[idx] = pos / 3  // 3 per row
+            }
+        }
+        
+        // ── Group nodes by tier ──
+        let maxTier = tier.max() ?? 0
+        var tiers: [[Int]] = Array(repeating: [], count: maxTier + 1)
+        for i in nodes.indices { tiers[tier[i]].append(i) }
+        
+        // ── Place each tier as a horizontal row ──
+        let startX = 60.0
+        var currentY = 60.0
+        
+        for row in tiers {
+            guard !row.isEmpty else { continue }
+            
+            // Center this row: total width = sum of widths + gaps
+            let totalWidth = row.reduce(0.0) { $0 + (nodes[$1].width ?? Self.minNodeWidth) }
+                + Double(max(0, row.count - 1)) * Self.horizontalGap
+            
+            var curX = startX
+            // If only 1 node in row, center it relative to a reasonable canvas width
+            if row.count == 1 {
+                curX = startX + max(0, (600 - totalWidth) / 2)
+            }
+            
+            var rowMaxHeight: Double = 0
+            
+            for idx in row {
+                let w = nodes[idx].width ?? Self.minNodeWidth
+                let h = nodes[idx].height ?? Self.minNodeHeight
+                nodes[idx].x = curX
+                nodes[idx].y = currentY
+                curX += w + Self.horizontalGap
+                rowMaxHeight = max(rowMaxHeight, h)
+            }
+            
+            currentY += rowMaxHeight + Self.verticalGap + 20 // extra breathing room between tiers
+        }
+    }
+    
+    /// Rebuilds arrows based on detected topology and new node positions.
+    func rebuildArrows(nodes: [ExcalidrawElement], connections: [(from: Int, to: Int, label: String?)]) -> [ExcalidrawElement] {
+        var arrows: [ExcalidrawElement] = []
+        
+        for conn in connections {
+            guard nodes.indices.contains(conn.from), nodes.indices.contains(conn.to) else { continue }
+            
+            let fromNode = nodes[conn.from]
+            let toNode = nodes[conn.to]
+            
+            // Calculate connection points
+            let fromCX = (fromNode.x ?? 0) + (fromNode.width ?? Self.minNodeWidth) / 2
+            let fromCY = (fromNode.y ?? 0) + (fromNode.height ?? Self.minNodeHeight) / 2
+            let toCX = (toNode.x ?? 0) + (toNode.width ?? Self.minNodeWidth) / 2
+            let toCY = (toNode.y ?? 0) + (toNode.height ?? Self.minNodeHeight) / 2
+            
+            // Determine best exit/entry edges
+            let (startPt, endPt) = connectionEndpoints(from: fromNode, to: toNode)
+            
+            let arrow = ExcalidrawElement(
+                type: "arrow",
+                x: startPt.x,
+                y: startPt.y,
+                width: abs(endPt.x - startPt.x),
+                height: abs(endPt.y - startPt.y),
+                label: conn.label,
+                strokeColor: "#64748b",
+                strokeWidth: 2,
+                points: [[0, 0], [endPt.x - startPt.x, endPt.y - startPt.y]]
+            )
+            arrows.append(arrow)
+        }
+        
+        return arrows
+    }
+    
+    /// Calculates the best start/end points for an arrow between two nodes.
+    /// Exits from the edge of the source node closest to the target.
+    private func connectionEndpoints(from: ExcalidrawElement, to: ExcalidrawElement) -> (start: CGPoint, end: CGPoint) {
+        let fw = from.width ?? Self.minNodeWidth
+        let fh = from.height ?? Self.minNodeHeight
+        let fx = from.x ?? 0
+        let fy = from.y ?? 0
+        
+        let tw = to.width ?? Self.minNodeWidth
+        let th = to.height ?? Self.minNodeHeight
+        let tx = to.x ?? 0
+        let ty = to.y ?? 0
+        
+        let fromCenter = CGPoint(x: fx + fw / 2, y: fy + fh / 2)
+        let toCenter = CGPoint(x: tx + tw / 2, y: ty + th / 2)
+        
+        let dx = toCenter.x - fromCenter.x
+        let dy = toCenter.y - fromCenter.y
+        
+        var start: CGPoint
+        var end: CGPoint
+        
+        if abs(dy) > abs(dx) {
+            // Primarily vertical connection
+            if dy > 0 {
+                // Target is below: exit bottom, enter top
+                start = CGPoint(x: fx + fw / 2, y: fy + fh)
+                end = CGPoint(x: tx + tw / 2, y: ty)
+            } else {
+                // Target is above: exit top, enter bottom
+                start = CGPoint(x: fx + fw / 2, y: fy)
+                end = CGPoint(x: tx + tw / 2, y: ty + th)
+            }
+        } else {
+            // Primarily horizontal connection
+            if dx > 0 {
+                // Target is right: exit right, enter left
+                start = CGPoint(x: fx + fw, y: fy + fh / 2)
+                end = CGPoint(x: tx, y: ty + th / 2)
+            } else {
+                // Target is left: exit left, enter right
+                start = CGPoint(x: fx, y: fy + fh / 2)
+                end = CGPoint(x: tx + tw, y: ty + th / 2)
+            }
+        }
+        
+        return (start, end)
+    }
     
     /// Updates the native canvas with new elements, capping count to limit RAM.
     /// IMPORTANT: No DispatchQueue.main.async — Bridge is @MainActor so we are already on main.

@@ -84,6 +84,9 @@ final class MCPController: ObservableObject {
     @Published var agentThoughts: [String] = []
     @Published var fallbackLevel: Int = 0  // 0 = not started, 1/2/3 = which level succeeded
     
+    /// The last prompt used to generate — needed for "Improve" button
+    @Published private(set) var lastPrompt: String = ""
+    
     // MARK: Dependencies
     
     private let modelManager = ModelManager.shared
@@ -115,6 +118,7 @@ final class MCPController: ObservableObject {
         fallbackLevel = 0
         
         logger.addLog("Agent started for: \"\(prompt)\"", category: "MCP")
+        lastPrompt = prompt
         
         // ═══ Level 1: Agentic Loop ═══
         phase = .analyzing
@@ -186,6 +190,86 @@ final class MCPController: ObservableObject {
         turnCount = 0
         agentThoughts = []
         fallbackLevel = 0
+    }
+    
+    /// User-triggered improvement: runs refinement on the current diagram.
+    func improve(on bridge: Bridge) async {
+        guard !lastPrompt.isEmpty, bridge.canvasElements.count >= minDiagramElements else {
+            logger.addLog("Nothing to improve — generate a diagram first.", category: "MCP", type: .warning)
+            return
+        }
+        guard state == .idle || state == .done || isErrorState else {
+            logger.addLog("Agent already running", category: "MCP", type: .warning)
+            return
+        }
+        
+        state = .thinking
+        let scoreBefore = diagramQualityScore(bridge.canvasElements)
+        logger.addLog("User requested improvement (current score: \(scoreBefore)/100)", category: "MCP")
+        
+        // Force refinement regardless of current quality threshold
+        let savedThreshold = qualityThreshold
+        // We temporarily use 100 so refinement always runs
+        await forceRefine(prompt: lastPrompt, on: bridge, passes: 2)
+        
+        let scoreAfter = diagramQualityScore(bridge.canvasElements)
+        phase = .done(elementCount: bridge.canvasElements.count)
+        state = .done
+        logger.addLog("Improvement done: \(scoreBefore) → \(scoreAfter)/100, \(bridge.canvasElements.count) elements", category: "MCP", type: .success)
+    }
+    
+    /// Runs refinement unconditionally for the given number of passes.
+    private func forceRefine(prompt: String, on bridge: Bridge, passes: Int) async {
+        for pass in 1...passes {
+            phase = .refining(pass: pass, total: passes)
+            agentThoughts.append("[Improve-\(pass)] User-requested refinement")
+            
+            let currentNodes = bridge.canvasElements
+                .filter { ["rectangle", "diamond"].contains($0.type) }
+                .compactMap { $0.label }
+            
+            let improvements = suggestImprovements(bridge.canvasElements)
+            let refinementPrompt = SystemPromptBuilder.buildRefinement(
+                originalPrompt: prompt,
+                currentLabels: currentNodes,
+                improvements: improvements
+            )
+            
+            do {
+                let rawOutput = try await modelManager.generateWithContext(
+                    systemPrompt: refinementPrompt,
+                    messages: [ChatMessage(role: .user, content: "Add more detail to this \(prompt) diagram. \(improvements)")],
+                    maxTokens: 1024
+                )
+                
+                let tempBridge = Bridge()
+                tempBridge.handleLLMOutput(rawOutput)
+                
+                if tempBridge.canvasElements.count >= 2 {
+                    var merged = bridge.canvasElements
+                    let existingLabels = Set(merged.compactMap { $0.label?.lowercased() })
+                    
+                    for newEl in tempBridge.canvasElements {
+                        // Skip duplicates (same label already exists)
+                        if let label = newEl.label?.lowercased(), existingLabels.contains(label) { continue }
+                        // Skip arrows — reLayoutAll will rebuild them from topology
+                        if newEl.type == "arrow" { continue }
+                        merged.append(newEl)
+                    }
+                    // Also grab new arrows so topology detection can use them
+                    let newArrows = tempBridge.canvasElements.filter { $0.type == "arrow" }
+                    merged.append(contentsOf: newArrows)
+                    
+                    if merged.count > 80 { merged = Array(merged.prefix(80)) }
+                    bridge.updateScene(with: merged)
+                    bridge.reLayoutAll()
+                    logger.addLog("Improve pass \(pass): merged to \(bridge.canvasElements.count) elements (re-laid out)", category: "MCP", type: .success)
+                }
+            } catch {
+                logger.addLog("Improve pass \(pass) error: \(error.localizedDescription)", category: "MCP", type: .error)
+                return
+            }
+        }
     }
     
     // MARK: - Level 1: Agentic Loop
@@ -384,38 +468,29 @@ final class MCPController: ObservableObject {
                 tempBridge.handleLLMOutput(rawOutput)
                 
                 if tempBridge.canvasElements.count >= 2 {
-                    // Merge: keep existing elements + add new ones with offset
+                    // Merge: keep existing elements + add new ones
                     var merged = bridge.canvasElements
                     let existingLabels = Set(merged.compactMap { $0.label?.lowercased() })
                     
-                    // Find the max Y of existing elements to place new ones below or to the side
-                    let maxY = merged.compactMap { ($0.y ?? 0) + ($0.height ?? 60) }.max() ?? 400
-                    let maxX = merged.compactMap { ($0.x ?? 0) + ($0.width ?? 160) }.max() ?? 400
-                    
-                    for var newEl in tempBridge.canvasElements {
+                    for newEl in tempBridge.canvasElements {
                         // Skip duplicates (same label already exists)
                         if let label = newEl.label?.lowercased(), existingLabels.contains(label) {
                             continue
                         }
-                        
-                        // Position new nodes: try to the right of existing diagram if it's all vertical
-                        let uniqueX = Set(merged.filter { ["rectangle", "diamond"].contains($0.type) }.compactMap { $0.x.map { Int($0 / 80) } })
-                        if uniqueX.count <= 1 && newEl.type != "arrow" {
-                            // Current diagram is single-column — place new nodes to the right
-                            newEl.x = maxX + 60
-                        } else if newEl.type != "arrow" {
-                            // Place below existing
-                            newEl.y = (newEl.y ?? 0) + maxY + 20
-                        }
-                        
+                        // Skip arrows — reLayoutAll will rebuild from topology
+                        if newEl.type == "arrow" { continue }
                         merged.append(newEl)
                     }
+                    // Also grab new arrows for topology detection
+                    let newArrows = tempBridge.canvasElements.filter { $0.type == "arrow" }
+                    merged.append(contentsOf: newArrows)
                     
                     // Cap at max elements
                     if merged.count > 80 { merged = Array(merged.prefix(80)) }
                     
                     bridge.updateScene(with: merged)
-                    logger.addLog("Refine pass \(pass): merged to \(merged.count) elements", category: "MCP", type: .success)
+                    bridge.reLayoutAll()
+                    logger.addLog("Refine pass \(pass): merged to \(bridge.canvasElements.count) elements (re-laid out)", category: "MCP", type: .success)
                 } else {
                     logger.addLog("Refine pass \(pass): LLM returned too few new elements — skipping", category: "MCP", type: .warning)
                 }

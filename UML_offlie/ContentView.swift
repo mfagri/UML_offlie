@@ -87,7 +87,7 @@ struct ContentView: View {
                 Spacer()
                 
                 // Suggestion Pills
-                if prompt.isEmpty {
+                if prompt.isEmpty && bridge.canvasElements.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(suggestions, id: \.self) { text in
@@ -109,6 +109,33 @@ struct ContentView: View {
                     }
                     .padding(.bottom, 12)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                
+                // Improve Button — shown when a diagram exists and agent is idle
+                if !bridge.canvasElements.isEmpty && !mcpController.phase.isActive {
+                    Button(action: improveDiagram) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text("Improve")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(
+                            LinearGradient(
+                                colors: [Color(hex: "2b4bee"), Color(hex: "60a5fa")],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .cornerRadius(20)
+                        .shadow(color: Color(hex: "2b4bee").opacity(0.25), radius: 8, x: 0, y: 4)
+                    }
+                    .disabled(modelManager.isGenerating)
+                    .padding(.bottom, 8)
+                    .transition(.scale.combined(with: .opacity))
                 }
                 
                 // Input Container
@@ -209,6 +236,16 @@ struct ContentView: View {
                 if messages.count > Self.maxMessages {
                     messages = Array(messages.suffix(Self.maxMessages))
                 }
+                isDrawing = false
+            }
+        }
+    }
+    
+    private func improveDiagram() {
+        isDrawing = true
+        Task {
+            await mcpController.improve(on: bridge)
+            await MainActor.run {
                 isDrawing = false
             }
         }

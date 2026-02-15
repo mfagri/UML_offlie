@@ -368,8 +368,8 @@ final class DiagramTemplates {
         label: String,
         x: Double,
         y: Double,
-        w: Double = 160,
-        h: Double = 60,
+        w: Double = 220,
+        h: Double = 80,
         bg: String = "#dbeafe",
         stroke: String = "#1e40af"
     ) -> ExcalidrawElement {
@@ -388,8 +388,8 @@ final class DiagramTemplates {
         label: String,
         x: Double,
         y: Double,
-        w: Double = 140,
-        h: Double = 100,
+        w: Double = 180,
+        h: Double = 120,
         bg: String = "#fef9c3",
         stroke: String = "#854d0e"
     ) -> ExcalidrawElement {

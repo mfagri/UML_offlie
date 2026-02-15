@@ -15,8 +15,8 @@ struct NativeCanvasView: View {
     @State private var visibleCount: Int = 0
     /// Per-element opacity (0…1) for smooth fade-in
     @State private var elementOpacities: [Double] = []
-    /// Timer that reveals the next element
-    @State private var revealTimer: Timer? = nil
+    /// Whether the staggered reveal is in progress
+    @State private var isAnimating: Bool = false
     
     // ── Pan / Zoom ───────────────────────────────────
     @State private var scale: CGFloat = 1.0
@@ -33,6 +33,9 @@ struct NativeCanvasView: View {
         static let errorFill = Color(hex: "fee2e2") // red-100
         static let successFill = Color(hex: "dcfce7") // green-100
     }
+    
+    // SwiftUI-native timer publisher for staggered reveal
+    private let revealTick = Timer.publish(every: 0.12, on: .main, in: .common).autoconnect()
     
     var body: some View {
         GeometryReader { geometry in
@@ -103,16 +106,26 @@ struct NativeCanvasView: View {
             )
             .ignoresSafeArea()
             .onAppear {
-                centerOnDiagram(viewSize: geometry.size)
-                startRevealAnimation()
+                beginReveal(viewSize: geometry.size)
             }
-            .onChange(of: elements.count) { _ in
-                centerOnDiagram(viewSize: geometry.size)
-                startRevealAnimation()
+            .onChange(of: elements.count) { newCount in
+                // Only re-trigger if elements actually changed count
+                if newCount > 0 {
+                    beginReveal(viewSize: geometry.size)
+                }
             }
-            .onChange(of: elements.map { $0.id }) { _ in
-                centerOnDiagram(viewSize: geometry.size)
-                startRevealAnimation()
+            .onReceive(revealTick) { _ in
+                guard isAnimating, visibleCount < elements.count else {
+                    if visibleCount >= elements.count { isAnimating = false }
+                    return
+                }
+                let idx = visibleCount
+                visibleCount = idx + 1
+                withAnimation(.easeOut(duration: 0.35)) {
+                    if idx < elementOpacities.count {
+                        elementOpacities[idx] = 1.0
+                    }
+                }
             }
         }
     }
@@ -125,11 +138,14 @@ struct NativeCanvasView: View {
     private func centerOnDiagram(viewSize: CGSize) {
         guard !elements.isEmpty else { return }
         
-        // Calculate bounding box of all non-arrow elements
+        // Calculate bounding box of all non-arrow elements (nodes only for accurate centering)
         var minX = Double.infinity, minY = Double.infinity
         var maxX = -Double.infinity, maxY = -Double.infinity
         
-        for el in elements {
+        let nodeElements = elements.filter { ["rectangle", "diamond"].contains($0.type) }
+        let targets = nodeElements.isEmpty ? elements : nodeElements
+        
+        for el in targets {
             let ex = el.x ?? 0
             let ey = el.y ?? 0
             let ew = el.width ?? 100
@@ -168,44 +184,25 @@ struct NativeCanvasView: View {
     // MARK: - Reveal Animation
     // ──────────────────────────────────────────
     
-    /// Starts the element-by-element staggered reveal animation.
-    private func startRevealAnimation() {
-        // Stop any previous timer
-        revealTimer?.invalidate()
-        revealTimer = nil
+    /// Resets animation state and begins staggered reveal.
+    private func beginReveal(viewSize: CGSize) {
+        // Guard: don't center if geometry isn't laid out yet
+        guard viewSize.width > 50, viewSize.height > 50 else { return }
         
-        guard !elements.isEmpty else { return }
-        
-        // Reset state
+        centerOnDiagram(viewSize: viewSize)
         visibleCount = 0
         elementOpacities = Array(repeating: 0.0, count: elements.count)
+        isAnimating = !elements.isEmpty
         
-        // Reveal one element every 0.12s — ensure main RunLoop
-        let interval: TimeInterval = 0.12
-        var currentIndex = 0
-        let totalElements = elements.count
-        
-        let timer = Timer(timeInterval: interval, repeats: true) { t in
-            DispatchQueue.main.async {
-                guard currentIndex < totalElements else {
-                    t.invalidate()
-                    return
-                }
-                
-                let idx = currentIndex
-                self.visibleCount = idx + 1
-                
-                withAnimation(.easeOut(duration: 0.35)) {
-                    if idx < self.elementOpacities.count {
-                        self.elementOpacities[idx] = 1.0
-                    }
-                }
-                
-                currentIndex += 1
+        // Visibility watchdog: if staggered reveal takes too long or fails,
+        // force all elements visible after 2 seconds
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            if !elements.isEmpty && visibleCount < elements.count {
+                visibleCount = elements.count
+                elementOpacities = Array(repeating: 1.0, count: elements.count)
+                isAnimating = false
             }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        revealTimer = timer
     }
     
     private func drawElement(context: GraphicsContext, element: ExcalidrawElement, index: Int) {
@@ -311,12 +308,14 @@ struct NativeCanvasView: View {
     
     private func drawLabel(context: GraphicsContext, element: ExcalidrawElement, rect: CGRect) {
         guard let label = element.label else { return }
-        let color = Color(hex: element.strokeColor ?? "#000000")
+        
+        // Determine label color — ensure contrast against background
+        let labelColor = contrastingLabelColor(element: element)
         let lines = label.components(separatedBy: "\n")
         
         if lines.count <= 1 {
             // Single line — center it
-            drawText(context: context, text: label, at: CGPoint(x: rect.midX, y: rect.midY), color: color, fontSize: 13)
+            drawText(context: context, text: label, at: CGPoint(x: rect.midX, y: rect.midY), color: labelColor, fontSize: 13)
         } else {
             // Multi-line: stack lines vertically inside the rect
             let lineHeight: CGFloat = 16
@@ -332,14 +331,58 @@ struct NativeCanvasView: View {
                     var divPath = Path()
                     divPath.move(to: CGPoint(x: rect.minX + dividerInset, y: y))
                     divPath.addLine(to: CGPoint(x: rect.maxX - dividerInset, y: y))
-                    context.stroke(divPath, with: .color(color.opacity(0.3)), lineWidth: 1)
+                    context.stroke(divPath, with: .color(labelColor.opacity(0.3)), lineWidth: 1)
                 } else {
                     let weight: Font.Weight = (i == 0) ? .semibold : .regular
                     let size: CGFloat = (i == 0) ? 13 : 11
-                    drawText(context: context, text: line, at: CGPoint(x: rect.midX, y: y), color: color, fontSize: size, weight: weight)
+                    drawText(context: context, text: line, at: CGPoint(x: rect.midX, y: y), color: labelColor, fontSize: size, weight: weight)
                 }
             }
         }
+    }
+    
+    /// Returns a label color that contrasts with the element's background.
+    /// If strokeColor is too similar to backgroundColor, pick a readable alternative.
+    private func contrastingLabelColor(element: ExcalidrawElement) -> Color {
+        let rawStroke = element.strokeColor ?? "#000000"
+        let rawBg = element.backgroundColor ?? "transparent"
+        
+        // If background is transparent or very light, dark stroke is fine
+        if rawBg == "transparent" { return Color(hex: rawStroke) }
+        
+        // Check if stroke and background are the same or very similar
+        let strokeHex = rawStroke.trimmingCharacters(in: CharacterSet(charactersIn: "#")).lowercased()
+        let bgHex = rawBg.trimmingCharacters(in: CharacterSet(charactersIn: "#")).lowercased()
+        
+        if strokeHex == bgHex {
+            // Same color — use white text on dark bg, dark text on light bg
+            let brightness = hexBrightness(strokeHex)
+            return brightness < 0.5 ? .white : Color(hex: "1e293b")
+        }
+        
+        // Check if background is very dark (would make dark text hard to read)
+        let bgBrightness = hexBrightness(bgHex)
+        let strokeBrightness = hexBrightness(strokeHex)
+        
+        // Both are dark
+        if bgBrightness < 0.4 && strokeBrightness < 0.4 {
+            return .white
+        }
+        
+        return Color(hex: rawStroke)
+    }
+    
+    /// Approximate perceived brightness (0=dark, 1=light) from a hex color.
+    private func hexBrightness(_ hex: String) -> Double {
+        guard hex.count >= 6 else { return 0.5 }
+        let scanner = Scanner(string: hex)
+        var rgb: UInt64 = 0
+        scanner.scanHexInt64(&rgb)
+        let r = Double((rgb >> 16) & 0xFF) / 255.0
+        let g = Double((rgb >> 8) & 0xFF) / 255.0
+        let b = Double(rgb & 0xFF) / 255.0
+        // Perceived luminance formula
+        return 0.299 * r + 0.587 * g + 0.114 * b
     }
     
     // Helper to draw text centered at a point
