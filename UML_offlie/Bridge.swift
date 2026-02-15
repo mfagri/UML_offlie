@@ -70,6 +70,12 @@ class Bridge: ObservableObject {
              jsonString = String(output[start...end])
         }
         
+        // Fallback 2: truncated array — has `[` but no closing `]` (token limit hit)
+        if jsonString == nil, let start = output.firstIndex(of: "[") {
+            jsonString = String(output[start...]) // take everything from `[` onwards
+            LogManager.shared.addLog("JSON array appears truncated (no closing ])", category: "Bridge", type: .warning)
+        }
+        
         guard var json = jsonString else {
             LogManager.shared.addLog("No JSON diagram found in output", category: "Bridge", type: .warning)
             return
@@ -85,10 +91,44 @@ class Bridge: ObservableObject {
         
         LogManager.shared.addLog("Found JSON diagram, parsing...", category: "Bridge")
         
-        // 2. Parse JSON
+        // 2. Parse JSON — with truncation recovery
+        //    If the LLM hit the token limit, the JSON array may be cut off mid-element.
+        //    Strategy: try full parse first, then progressively trim to the last complete element.
+        var elements: [ExcalidrawElement]? = nil
+        
+        // Attempt 1: parse as-is
+        if let data = json.data(using: .utf8) {
+            elements = try? JSONDecoder().decode([ExcalidrawElement].self, from: data)
+        }
+        
+        // Attempt 2: truncation repair — find the last complete "}," or "}]" and close the array
+        if elements == nil {
+            LogManager.shared.addLog("JSON truncated — attempting repair...", category: "Bridge", type: .warning)
+            var repaired = json
+            // Walk backwards to find the last complete object closure
+            while !repaired.isEmpty {
+                // Try closing the array at the last "}" we can find
+                if let lastBrace = repaired.lastIndex(of: "}") {
+                    let candidate = String(repaired[repaired.startIndex...lastBrace]) + "]"
+                    if let data = candidate.data(using: .utf8),
+                       let parsed = try? JSONDecoder().decode([ExcalidrawElement].self, from: data),
+                       !parsed.isEmpty {
+                        elements = parsed
+                        LogManager.shared.addLog("Repaired truncated JSON — recovered \(parsed.count) elements", category: "Bridge", type: .success)
+                        break
+                    }
+                    // That closing brace wasn't the right spot — trim further
+                    repaired = String(repaired[repaired.startIndex..<lastBrace])
+                } else {
+                    break
+                }
+            }
+        }
+        
         do {
-            guard let jsonData = json.data(using: .utf8) else { return }
-            let elements = try JSONDecoder().decode([ExcalidrawElement].self, from: jsonData)
+            guard let elements = elements else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Could not parse or repair JSON"))
+            }
             
             LogManager.shared.addLog("Parsed \(elements.count) elements", category: "Bridge", type: .success)
             
@@ -180,71 +220,28 @@ class Bridge: ObservableObject {
 
     private func resolveOverlaps(_ elements: [ExcalidrawElement]) -> [ExcalidrawElement] {
         var processed = elements
-        let padding: Double = 60.0
         
-        // Separate nodes (rect/diamond) from arrows
-        var nodesIndices = processed.indices.filter { ["rectangle", "diamond"].contains(processed[$0].type) }
+        // Separate nodes from arrows
+        let nodesIndices = processed.indices
+            .filter { ["rectangle", "diamond"].contains(processed[$0].type) }
+            .sorted { (processed[$0].y ?? 0) < (processed[$1].y ?? 0) }
         
-        // Sort nodes by roughly Y position to process top-down
-        nodesIndices.sort { (processed[$0].y ?? 0) < (processed[$1].y ?? 0) }
+        guard nodesIndices.count >= 2 else { return processed }
         
-        for i in 0..<nodesIndices.count {
-            let currentIndex = nodesIndices[i]
+        let padding: Double = 20.0
+        
+        // Single pass: ensure each node starts below the previous one + padding
+        // This prevents the O(n²) cascade that pushed elements to y=5000+
+        for i in 1..<nodesIndices.count {
+            let prevIdx = nodesIndices[i - 1]
+            let currIdx = nodesIndices[i]
             
-            // Compare with all previous processed nodes
-            for j in 0..<i {
-                let prevIndex = nodesIndices[j]
-                
-                let current = processed[currentIndex]
-                let prev = processed[prevIndex]
-                
-                let prevMaxY = (prev.y ?? 0) + (prev.height ?? 0)
-                let currentMinY = current.y ?? 0
-                
-                // If overlap in Y (and we'll assume loose X overlap or just force vertical stack for simplicity)
-                // For a strict flowchart, let's just ensure NO node starts before the previous one ends + padding
-                // This simplifies it to a single vertical column which is usually what users want for "Login Flow"
-                
-                if currentMinY < prevMaxY + padding {
-                    let pushDown = (prevMaxY + padding) - currentMinY
-                    
-                    // Move the Node
-                    processed[currentIndex].y = currentMinY + pushDown
-                    
-                    LogManager.shared.addLog("Auto-layout: Pushed element down by \(Int(pushDown))", category: "Layout")
-                    
-                    // Move associated Arrows (Geometric Binding)
-                    // If an arrow point was inside/near this node originally, move it too.
-                    let nodeFrame = CGRect(x: current.x ?? 0, y: currentMinY, width: current.width ?? 0, height: current.height ?? 0)
-                    let expandedFrame = nodeFrame.insetBy(dx: -10, dy: -10) // generous hit test
-                    
-                    for k in 0..<processed.count {
-                        if processed[k].type == "arrow", let points = processed[k].points {
-                            var newPoints = points
-                            var changed = false
-                            
-                            for p in 0..<points.count {
-                                let absX = (processed[k].x ?? 0) + points[p][0]
-                                let absY = (processed[k].y ?? 0) + points[p][1]
-                                
-                                if expandedFrame.contains(CGPoint(x: absX, y: absY)) {
-                                    // This point belongs to the node we just moved. Move it!
-                                    // Since arrow points are relative to arrow.x/y, we can just shift arrow.y?
-                                    // No, an arrow might connect Node A (static) and Node B (moved).
-                                    // We should move the specific point.
-                                    
-                                    // Easiest way: shift the point's relative Y
-                                    newPoints[p][1] += pushDown
-                                    changed = true
-                                }
-                            }
-                            
-                            if changed {
-                                processed[k].points = newPoints
-                            }
-                        }
-                    }
-                }
+            let prevBottom = (processed[prevIdx].y ?? 0) + (processed[prevIdx].height ?? 60)
+            let currTop = processed[currIdx].y ?? 0
+            
+            if currTop < prevBottom + padding {
+                let pushDown = (prevBottom + padding) - currTop
+                processed[currIdx].y = currTop + pushDown
             }
         }
         
@@ -254,18 +251,19 @@ class Bridge: ObservableObject {
     /// Maximum number of canvas elements to keep in memory
     private static let maxCanvasElements = 80
     
-    /// Updates the native canvas with new elements, capping count to limit RAM
+    /// Updates the native canvas with new elements, capping count to limit RAM.
+    /// IMPORTANT: No DispatchQueue.main.async — Bridge is @MainActor so we are already on main.
+    /// Using async dispatch here caused a race condition where canvasElements.count was read
+    /// before the assignment completed, making L2/L3 fallback logic always fail.
     func updateScene(with elements: [ExcalidrawElement]) {
-        DispatchQueue.main.async {
-            // Cap elements to prevent unbounded memory growth
-            if elements.count > Self.maxCanvasElements {
-                self.canvasElements = Array(elements.suffix(Self.maxCanvasElements))
-                LogManager.shared.addLog("Capped canvas to \(Self.maxCanvasElements) elements (was \(elements.count))", category: "Bridge", type: .warning)
-            } else {
-                self.canvasElements = elements
-            }
-            LogManager.shared.addLog("Updated Native Canvas with \(self.canvasElements.count) elements", category: "Bridge", type: .success)
+        // Cap elements to prevent unbounded memory growth
+        if elements.count > Self.maxCanvasElements {
+            self.canvasElements = Array(elements.suffix(Self.maxCanvasElements))
+            LogManager.shared.addLog("Capped canvas to \(Self.maxCanvasElements) elements (was \(elements.count))", category: "Bridge", type: .warning)
+        } else {
+            self.canvasElements = elements
         }
+        LogManager.shared.addLog("Updated Native Canvas with \(self.canvasElements.count) elements", category: "Bridge", type: .success)
     }
     
     // MARK: - Translation Logic

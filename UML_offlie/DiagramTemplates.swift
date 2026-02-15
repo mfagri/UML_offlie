@@ -92,9 +92,9 @@ final class DiagramTemplates {
         // Last resort: generate generic steps from topic
         let topic = extractTopic(prompt)
         if topic.isEmpty {
-            return ["Start", "Process", "Decision", "Result", "End"]
+            return ["Start Here", "Gather Information", "Make a Decision", "Process the Work", "Show the Result", "Done!"]
         }
-        return ["User", topic, "Process", "Validate", "Response"]
+        return ["User Opens App", "\(topic) Begins", "Processing \(topic)", "Check if OK", "Show Results to User"]
     }
     
     // ──────────────────────────────────────────────
@@ -103,37 +103,40 @@ final class DiagramTemplates {
     
     private func apiArchitecture(topic: String) -> [ExcalidrawElement] {
         let title = topic.isEmpty ? "API" : topic
-        let cx: Double = 300  // center X
         var elements: [ExcalidrawElement] = []
         
-        // Row 1: Clients
-        let mobile = makeRect(label: "📱 Mobile App", x: 100, y: 80, bg: "#dbeafe", stroke: "#1e40af")
-        let web = makeRect(label: "🌐 Web App", x: 340, y: 80, bg: "#dbeafe", stroke: "#1e40af")
-        let thirdParty = makeRect(label: "🔌 3rd Party", x: 580, y: 80, bg: "#e0e7ff", stroke: "#3730a3")
+        // Row 1: Clients (who uses the system)
+        let mobile = makeRect(label: "📱 Mobile App\n─────\nWhat you see on\nyour phone", x: 60, y: 60, w: 180, h: 80, bg: "#dbeafe", stroke: "#1e40af")
+        let web = makeRect(label: "🌐 Web Browser\n─────\nWhat you see on\nyour computer", x: 300, y: 60, w: 180, h: 80, bg: "#dbeafe", stroke: "#1e40af")
+        let thirdParty = makeRect(label: "🔌 3rd Party App\n─────\nOther apps that\nconnect to us", x: 540, y: 60, w: 180, h: 80, bg: "#e0e7ff", stroke: "#3730a3")
         
-        // Row 2: API Gateway
-        let gateway = makeRect(label: "🔒 API Gateway", x: cx - 10, y: 240, w: 200, h: 60, bg: "#fef9c3", stroke: "#854d0e")
+        // Row 2: API Gateway (the front door)
+        let gateway = makeRect(label: "🔒 API Gateway\n─────\nThe front door — checks\nwho you are before entering", x: 220, y: 220, w: 220, h: 80, bg: "#fef9c3", stroke: "#854d0e")
         
-        // Row 3: Services
-        let authSvc = makeRect(label: "🔑 Auth Service", x: 60, y: 400, w: 150, bg: "#dcfce7", stroke: "#166534")
-        let coreSvc = makeRect(label: "⚙️ \(title) Service", x: cx - 25, y: 400, w: 170, bg: "#dcfce7", stroke: "#166534")
-        let notifSvc = makeRect(label: "📨 Notification", x: 560, y: 400, w: 150, bg: "#dcfce7", stroke: "#166534")
+        // Row 3: Services (the workers)
+        let authSvc = makeRect(label: "🔑 Auth Service\n─────\nChecks passwords\n& permissions", x: 40, y: 400, w: 180, h: 80, bg: "#dcfce7", stroke: "#166534")
+        let coreSvc = makeRect(label: "⚙️ \(title) Service\n─────\nDoes the main work\n(business logic)", x: 260, y: 400, w: 180, h: 80, bg: "#dcfce7", stroke: "#166534")
+        let notifSvc = makeRect(label: "📨 Notifications\n─────\nSends emails, SMS\n& push alerts", x: 480, y: 400, w: 180, h: 80, bg: "#dcfce7", stroke: "#166534")
         
-        // Row 4: Data
-        let db = makeRect(label: "🗄️ Database", x: 160, y: 560, w: 150, bg: "#f1f5f9", stroke: "#334155")
-        let cache = makeRect(label: "⚡ Cache / Redis", x: 420, y: 560, w: 160, bg: "#fef9c3", stroke: "#854d0e")
+        // Row 4: Data (where things are stored)
+        let db = makeRect(label: "🗄️ Database\n─────\nStores all data\nsafely on disk", x: 120, y: 580, w: 180, h: 80, bg: "#f1f5f9", stroke: "#334155")
+        let cache = makeRect(label: "⚡ Cache (Redis)\n─────\nFast memory store\nfor quick lookups", x: 380, y: 580, w: 180, h: 80, bg: "#fef9c3", stroke: "#854d0e")
         
-        elements += [mobile, web, thirdParty, gateway, authSvc, coreSvc, notifSvc, db, cache]
+        // Monitoring
+        let monitor = makeRect(label: "📊 Monitoring\n─────\nWatches for errors\n& slow responses", x: 560, y: 260, w: 170, h: 70, bg: "#fee2e2", stroke: "#991b1b")
         
-        // Arrows
-        elements.append(makeArrow(from: mobile, to: gateway, label: "REST"))
-        elements.append(makeArrow(from: web, to: gateway, label: "REST"))
-        elements.append(makeArrow(from: thirdParty, to: gateway, label: "OAuth"))
-        elements.append(makeArrow(from: gateway, to: authSvc, label: "JWT"))
-        elements.append(makeArrow(from: gateway, to: coreSvc))
-        elements.append(makeArrow(from: gateway, to: notifSvc, label: "Events"))
-        elements.append(makeArrow(from: coreSvc, to: db, label: "SQL"))
-        elements.append(makeArrow(from: coreSvc, to: cache, label: "Read"))
+        elements += [mobile, web, thirdParty, gateway, authSvc, coreSvc, notifSvc, db, cache, monitor]
+        
+        // Arrows with descriptive labels
+        elements.append(makeArrow(from: mobile, to: gateway, label: "sends request"))
+        elements.append(makeArrow(from: web, to: gateway, label: "sends request"))
+        elements.append(makeArrow(from: thirdParty, to: gateway, label: "API key"))
+        elements.append(makeArrow(from: gateway, to: authSvc, label: "verify user"))
+        elements.append(makeArrow(from: gateway, to: coreSvc, label: "forward"))
+        elements.append(makeArrow(from: gateway, to: notifSvc, label: "events"))
+        elements.append(makeArrow(from: coreSvc, to: db, label: "save & read"))
+        elements.append(makeArrow(from: coreSvc, to: cache, label: "quick read"))
+        elements.append(makeHArrow(from: gateway, to: monitor, label: "logs"))
         
         return elements
     }
@@ -146,23 +149,23 @@ final class DiagramTemplates {
         var elements: [ExcalidrawElement] = []
         let cx: Double = 280
         
-        let start = makeRect(label: "👤 Open Login Page", x: cx, y: 80, bg: "#dbeafe", stroke: "#1e40af")
-        let input = makeRect(label: "📝 Enter Credentials", x: cx, y: 220, bg: "#f1f5f9", stroke: "#334155")
-        let validate = makeDiamond(label: "Valid?", x: cx - 10, y: 360, bg: "#fef9c3", stroke: "#854d0e")
-        let error = makeRect(label: "❌ Show Error", x: 540, y: 380, bg: "#fee2e2", stroke: "#991b1b")
-        let twoFA = makeDiamond(label: "2FA?", x: cx - 10, y: 520, bg: "#fef9c3", stroke: "#854d0e")
-        let otp = makeRect(label: "📲 Enter OTP", x: 540, y: 540, bg: "#e0e7ff", stroke: "#3730a3")
-        let success = makeRect(label: "✅ Dashboard", x: cx, y: 680, bg: "#dcfce7", stroke: "#166534")
+        let start = makeRect(label: "👤 Open Login Page\n─────\nUser opens the app\nand sees the login screen", x: cx, y: 60, w: 200, h: 80, bg: "#dbeafe", stroke: "#1e40af")
+        let input = makeRect(label: "📝 Enter Email & Password\n─────\nType your username\nand secret password", x: cx, y: 220, w: 200, h: 80, bg: "#f1f5f9", stroke: "#334155")
+        let validate = makeDiamond(label: "Correct\npassword?", x: cx - 10, y: 380, w: 150, h: 110, bg: "#fef9c3", stroke: "#854d0e")
+        let error = makeRect(label: "❌ Wrong Password!\n─────\nShow error message\ntry again", x: 540, y: 380, w: 180, h: 80, bg: "#fee2e2", stroke: "#991b1b")
+        let twoFA = makeDiamond(label: "Need\nextra code?", x: cx - 10, y: 560, w: 150, h: 110, bg: "#fef9c3", stroke: "#854d0e")
+        let otp = makeRect(label: "📲 Enter Code (OTP)\n─────\nCheck your phone\nfor the secret code", x: 540, y: 560, w: 180, h: 80, bg: "#e0e7ff", stroke: "#3730a3")
+        let success = makeRect(label: "✅ Welcome! Dashboard\n─────\nYou're logged in!\nEnjoy the app", x: cx, y: 740, w: 200, h: 80, bg: "#dcfce7", stroke: "#166534")
         
         elements += [start, input, validate, error, twoFA, otp, success]
         
-        elements.append(makeArrow(from: start, to: input))
-        elements.append(makeArrow(from: input, to: validate))
-        elements.append(makeSideArrow(from: validate, to: error, label: "No"))
-        elements.append(makeArrow(from: validate, to: twoFA, label: "Yes"))
+        elements.append(makeArrow(from: start, to: input, label: "click login"))
+        elements.append(makeArrow(from: input, to: validate, label: "submit"))
+        elements.append(makeSideArrow(from: validate, to: error, label: "Wrong"))
+        elements.append(makeArrow(from: validate, to: twoFA, label: "Correct"))
         elements.append(makeSideArrow(from: twoFA, to: otp, label: "Yes"))
-        elements.append(makeArrow(from: twoFA, to: success, label: "No"))
-        elements.append(makeArrow(from: otp, to: success, label: "Verified"))
+        elements.append(makeArrow(from: twoFA, to: success, label: "No 2FA needed"))
+        elements.append(makeArrow(from: otp, to: success, label: "Code OK"))
         
         return elements
     }
@@ -175,22 +178,22 @@ final class DiagramTemplates {
         var elements: [ExcalidrawElement] = []
         let cx: Double = 280
         
-        let start = makeRect(label: "📋 Registration Page", x: cx, y: 80, bg: "#dbeafe", stroke: "#1e40af")
-        let form = makeRect(label: "📝 Fill Form", x: cx, y: 220, bg: "#f1f5f9", stroke: "#334155")
-        let validate = makeDiamond(label: "Valid Input?", x: cx - 20, y: 360, bg: "#fef9c3", stroke: "#854d0e")
-        let error = makeRect(label: "❌ Validation Error", x: 540, y: 380, bg: "#fee2e2", stroke: "#991b1b")
-        let save = makeRect(label: "💾 Create Account", x: cx, y: 520, bg: "#dcfce7", stroke: "#166534")
-        let email = makeRect(label: "📧 Send Verification", x: cx, y: 660, bg: "#e0e7ff", stroke: "#3730a3")
-        let done = makeRect(label: "✅ Welcome!", x: cx, y: 800, bg: "#dcfce7", stroke: "#166534")
+        let start = makeRect(label: "📋 Registration Page\n─────\nNew user opens\nthe signup screen", x: cx, y: 60, w: 200, h: 80, bg: "#dbeafe", stroke: "#1e40af")
+        let form = makeRect(label: "📝 Fill Out Form\n─────\nEnter name, email\n& choose a password", x: cx, y: 220, w: 200, h: 80, bg: "#f1f5f9", stroke: "#334155")
+        let validate = makeDiamond(label: "Info\nlooks OK?", x: cx - 20, y: 380, w: 150, h: 110, bg: "#fef9c3", stroke: "#854d0e")
+        let error = makeRect(label: "❌ Fix Errors\n─────\nSomething is wrong\n(bad email, short password)", x: 540, y: 380, w: 200, h: 80, bg: "#fee2e2", stroke: "#991b1b")
+        let save = makeRect(label: "💾 Create Account\n─────\nSave your info\nin the database", x: cx, y: 540, w: 200, h: 80, bg: "#dcfce7", stroke: "#166534")
+        let email = makeRect(label: "📧 Send Verification\n─────\nCheck your email inbox\nfor a confirmation link", x: cx, y: 700, w: 200, h: 80, bg: "#e0e7ff", stroke: "#3730a3")
+        let done = makeRect(label: "✅ Welcome!\n─────\nAccount is ready\nstart using the app!", x: cx, y: 860, w: 200, h: 80, bg: "#dcfce7", stroke: "#166534")
         
         elements += [start, form, validate, error, save, email, done]
         
-        elements.append(makeArrow(from: start, to: form))
-        elements.append(makeArrow(from: form, to: validate))
+        elements.append(makeArrow(from: start, to: form, label: "click signup"))
+        elements.append(makeArrow(from: form, to: validate, label: "submit"))
         elements.append(makeSideArrow(from: validate, to: error, label: "Invalid"))
-        elements.append(makeArrow(from: validate, to: save, label: "Valid"))
-        elements.append(makeArrow(from: save, to: email))
-        elements.append(makeArrow(from: email, to: done))
+        elements.append(makeArrow(from: validate, to: save, label: "All good"))
+        elements.append(makeArrow(from: save, to: email, label: "send email"))
+        elements.append(makeArrow(from: email, to: done, label: "confirmed"))
         
         return elements
     }
@@ -203,22 +206,22 @@ final class DiagramTemplates {
         var elements: [ExcalidrawElement] = []
         let cx: Double = 280
         
-        let cart = makeRect(label: "🛒 Cart / Checkout", x: cx, y: 80, bg: "#dbeafe", stroke: "#1e40af")
-        let method = makeRect(label: "💳 Select Payment", x: cx, y: 220, bg: "#f1f5f9", stroke: "#334155")
-        let process = makeRect(label: "🔄 Process Payment", x: cx, y: 360, bg: "#fef9c3", stroke: "#854d0e")
-        let gateway = makeDiamond(label: "Approved?", x: cx - 10, y: 500, bg: "#fef9c3", stroke: "#854d0e")
-        let fail = makeRect(label: "❌ Payment Failed", x: 540, y: 520, bg: "#fee2e2", stroke: "#991b1b")
-        let confirm = makeRect(label: "✅ Confirmation", x: cx, y: 660, bg: "#dcfce7", stroke: "#166534")
-        let receipt = makeRect(label: "📧 Send Receipt", x: cx, y: 800, bg: "#e0e7ff", stroke: "#3730a3")
+        let cart = makeRect(label: "🛒 Shopping Cart\n─────\nReview what you\nwant to buy", x: cx, y: 60, w: 200, h: 80, bg: "#dbeafe", stroke: "#1e40af")
+        let method = makeRect(label: "💳 Choose Payment\n─────\nPick: credit card,\nPayPal, Apple Pay...", x: cx, y: 220, w: 200, h: 80, bg: "#f1f5f9", stroke: "#334155")
+        let process = makeRect(label: "🔄 Processing...\n─────\nThe bank checks\nif you have enough money", x: cx, y: 380, w: 200, h: 80, bg: "#fef9c3", stroke: "#854d0e")
+        let gateway = makeDiamond(label: "Payment\napproved?", x: cx - 10, y: 540, w: 150, h: 110, bg: "#fef9c3", stroke: "#854d0e")
+        let fail = makeRect(label: "❌ Payment Failed\n─────\nCard declined or\nnot enough funds", x: 540, y: 540, w: 200, h: 80, bg: "#fee2e2", stroke: "#991b1b")
+        let confirm = makeRect(label: "✅ Order Confirmed!\n─────\nPayment went through\nyour order is placed", x: cx, y: 720, w: 200, h: 80, bg: "#dcfce7", stroke: "#166534")
+        let receipt = makeRect(label: "📧 Email Receipt\n─────\nCheck your email\nfor the receipt", x: cx, y: 880, w: 200, h: 80, bg: "#e0e7ff", stroke: "#3730a3")
         
         elements += [cart, method, process, gateway, fail, confirm, receipt]
         
-        elements.append(makeArrow(from: cart, to: method))
-        elements.append(makeArrow(from: method, to: process))
-        elements.append(makeArrow(from: process, to: gateway))
+        elements.append(makeArrow(from: cart, to: method, label: "checkout"))
+        elements.append(makeArrow(from: method, to: process, label: "pay now"))
+        elements.append(makeArrow(from: process, to: gateway, label: "wait..."))
         elements.append(makeSideArrow(from: gateway, to: fail, label: "Declined"))
         elements.append(makeArrow(from: gateway, to: confirm, label: "Approved"))
-        elements.append(makeArrow(from: confirm, to: receipt))
+        elements.append(makeArrow(from: confirm, to: receipt, label: "send"))
         
         return elements
     }
@@ -231,22 +234,24 @@ final class DiagramTemplates {
         var elements: [ExcalidrawElement] = []
         let cx: Double = 280
         
-        let browse = makeRect(label: "🔍 Browse Products", x: cx, y: 80, bg: "#dbeafe", stroke: "#1e40af")
-        let cart = makeRect(label: "🛒 Add to Cart", x: cx, y: 220, bg: "#f1f5f9", stroke: "#334155")
-        let checkout = makeRect(label: "💳 Checkout", x: cx, y: 360, bg: "#fef9c3", stroke: "#854d0e")
-        let payment = makeDiamond(label: "Payment OK?", x: cx - 20, y: 500, bg: "#fef9c3", stroke: "#854d0e")
-        let error = makeRect(label: "❌ Retry", x: 540, y: 520, bg: "#fee2e2", stroke: "#991b1b")
-        let ship = makeRect(label: "📦 Shipping", x: cx, y: 660, bg: "#dcfce7", stroke: "#166534")
-        let deliver = makeRect(label: "✅ Delivered", x: cx, y: 800, bg: "#dcfce7", stroke: "#166534")
+        let browse = makeRect(label: "🔍 Browse Products\n─────\nLook through the store\nand find what you like", x: cx, y: 60, w: 200, h: 80, bg: "#dbeafe", stroke: "#1e40af")
+        let cart = makeRect(label: "🛒 Add to Cart\n─────\nPick items and put\nthem in your basket", x: cx, y: 220, w: 200, h: 80, bg: "#f1f5f9", stroke: "#334155")
+        let checkout = makeRect(label: "💳 Checkout & Pay\n─────\nEnter your address\nand payment info", x: cx, y: 380, w: 200, h: 80, bg: "#fef9c3", stroke: "#854d0e")
+        let payment = makeDiamond(label: "Payment\nOK?", x: cx - 20, y: 540, w: 150, h: 110, bg: "#fef9c3", stroke: "#854d0e")
+        let error = makeRect(label: "❌ Try Again\n─────\nSomething went wrong\ncheck your card info", x: 540, y: 540, w: 200, h: 80, bg: "#fee2e2", stroke: "#991b1b")
+        let prepare = makeRect(label: "📦 Packing Order\n─────\nWarehouse picks and\npacks your items", x: cx, y: 720, w: 200, h: 80, bg: "#e0e7ff", stroke: "#3730a3")
+        let ship = makeRect(label: "🚚 Shipping\n─────\nYour package is on\nits way to you!", x: cx, y: 880, w: 200, h: 80, bg: "#dcfce7", stroke: "#166534")
+        let deliver = makeRect(label: "✅ Delivered!\n─────\nPackage arrived\nenjoy your order!", x: cx, y: 1040, w: 200, h: 80, bg: "#dcfce7", stroke: "#166534")
         
-        elements += [browse, cart, checkout, payment, error, ship, deliver]
+        elements += [browse, cart, checkout, payment, error, prepare, ship, deliver]
         
-        elements.append(makeArrow(from: browse, to: cart))
-        elements.append(makeArrow(from: cart, to: checkout))
-        elements.append(makeArrow(from: checkout, to: payment))
+        elements.append(makeArrow(from: browse, to: cart, label: "add item"))
+        elements.append(makeArrow(from: cart, to: checkout, label: "checkout"))
+        elements.append(makeArrow(from: checkout, to: payment, label: "pay"))
         elements.append(makeSideArrow(from: payment, to: error, label: "Failed"))
-        elements.append(makeArrow(from: payment, to: ship, label: "Success"))
-        elements.append(makeArrow(from: ship, to: deliver))
+        elements.append(makeArrow(from: payment, to: prepare, label: "Success"))
+        elements.append(makeArrow(from: prepare, to: ship, label: "ready"))
+        elements.append(makeArrow(from: ship, to: deliver, label: "arrived"))
         
         return elements
     }
@@ -257,26 +262,27 @@ final class DiagramTemplates {
     
     private func cicdPipeline() -> [ExcalidrawElement] {
         var elements: [ExcalidrawElement] = []
-        // Horizontal layout
-        let y: Double = 200
-        let gap: Double = 200
+        let cx: Double = 280
         
-        let commit = makeRect(label: "📝 Commit", x: 60, y: y, bg: "#dbeafe", stroke: "#1e40af")
-        let build = makeRect(label: "🔨 Build", x: 60 + gap, y: y, bg: "#fef9c3", stroke: "#854d0e")
-        let test = makeRect(label: "🧪 Test", x: 60 + gap * 2, y: y, bg: "#fef9c3", stroke: "#854d0e")
-        let deploy = makeDiamond(label: "Pass?", x: 60 + gap * 3 - 20, y: y - 10, bg: "#fef9c3", stroke: "#854d0e")
-        let staging = makeRect(label: "🚀 Staging", x: 60 + gap * 4, y: y, bg: "#dcfce7", stroke: "#166534")
-        let prod = makeRect(label: "✅ Production", x: 60 + gap * 5, y: y, bg: "#dcfce7", stroke: "#166534")
-        let fail = makeRect(label: "❌ Fix & Retry", x: 60 + gap * 3, y: y + 160, bg: "#fee2e2", stroke: "#991b1b")
+        // Vertical layout for better readability with multi-line labels
+        let commit = makeRect(label: "📝 Developer Writes Code\n─────\nWrite new features\nor fix bugs", x: cx, y: 60, w: 220, h: 80, bg: "#dbeafe", stroke: "#1e40af")
+        let push = makeRect(label: "⬆️ Push to Git\n─────\nUpload code changes\nto the repository", x: cx, y: 220, w: 220, h: 80, bg: "#f1f5f9", stroke: "#334155")
+        let build = makeRect(label: "🔨 Build\n─────\nCompile all the code\ninto a runnable app", x: cx, y: 380, w: 220, h: 80, bg: "#fef9c3", stroke: "#854d0e")
+        let test = makeRect(label: "🧪 Run Tests\n─────\nAutomatically check\nnothing is broken", x: cx, y: 540, w: 220, h: 80, bg: "#fef9c3", stroke: "#854d0e")
+        let pass = makeDiamond(label: "All tests\npassed?", x: cx - 10, y: 700, w: 150, h: 110, bg: "#fef9c3", stroke: "#854d0e")
+        let fail = makeRect(label: "❌ Fix & Retry\n─────\nSomething broke!\nGo back and fix it", x: 540, y: 700, w: 200, h: 80, bg: "#fee2e2", stroke: "#991b1b")
+        let staging = makeRect(label: "🚀 Deploy to Staging\n─────\nTest on a fake server\nbefore going live", x: cx, y: 880, w: 220, h: 80, bg: "#dcfce7", stroke: "#166534")
+        let prod = makeRect(label: "✅ Deploy to Production\n─────\nLive for real users!\nEveryone can use it", x: cx, y: 1040, w: 220, h: 80, bg: "#dcfce7", stroke: "#166534")
         
-        elements += [commit, build, test, deploy, staging, prod, fail]
+        elements += [commit, push, build, test, pass, fail, staging, prod]
         
-        elements.append(makeHArrow(from: commit, to: build))
-        elements.append(makeHArrow(from: build, to: test))
-        elements.append(makeHArrow(from: test, to: deploy))
-        elements.append(makeHArrow(from: deploy, to: staging, label: "Yes"))
-        elements.append(makeHArrow(from: staging, to: prod))
-        elements.append(makeArrow(from: deploy, to: fail, label: "No"))
+        elements.append(makeArrow(from: commit, to: push, label: "save"))
+        elements.append(makeArrow(from: push, to: build, label: "trigger"))
+        elements.append(makeArrow(from: build, to: test, label: "run"))
+        elements.append(makeArrow(from: test, to: pass, label: "results"))
+        elements.append(makeSideArrow(from: pass, to: fail, label: "Failed"))
+        elements.append(makeArrow(from: pass, to: staging, label: "Passed"))
+        elements.append(makeArrow(from: staging, to: prod, label: "approved"))
         
         return elements
     }
@@ -289,17 +295,20 @@ final class DiagramTemplates {
         var elements: [ExcalidrawElement] = []
         let title = topic.isEmpty ? "App" : topic
         
-        let users = makeRect(label: "👤 Users\n─────\nid, name, email", x: 100, y: 100, w: 160, h: 80, bg: "#dbeafe", stroke: "#1e40af")
-        let items = makeRect(label: "📦 \(title)\n─────\nid, title, status", x: 380, y: 100, w: 160, h: 80, bg: "#dcfce7", stroke: "#166534")
-        let orders = makeRect(label: "📋 Orders\n─────\nid, user_id, date", x: 100, y: 320, w: 160, h: 80, bg: "#fef9c3", stroke: "#854d0e")
-        let payments = makeRect(label: "💳 Payments\n─────\nid, order_id, amount", x: 380, y: 320, w: 180, h: 80, bg: "#fee2e2", stroke: "#991b1b")
+        let users = makeRect(label: "👤 Users Table\n═════\nid (unique number)\nname (your name)\nemail (your email)\npassword (secret)", x: 60, y: 80, w: 200, h: 110, bg: "#dbeafe", stroke: "#1e40af")
+        let items = makeRect(label: "📦 \(title) Items\n═════\nid (unique number)\ntitle (item name)\nstatus (active/done)\ncreated_at (when made)", x: 340, y: 80, w: 200, h: 110, bg: "#dcfce7", stroke: "#166534")
+        let orders = makeRect(label: "📋 Orders Table\n═════\nid (unique number)\nuser_id (who ordered)\ntotal (price)\ndate (when ordered)", x: 60, y: 320, w: 200, h: 110, bg: "#fef9c3", stroke: "#854d0e")
+        let payments = makeRect(label: "💳 Payments Table\n═════\nid (unique number)\norder_id (which order)\namount (how much $)\nmethod (card/paypal)", x: 340, y: 320, w: 200, h: 110, bg: "#fee2e2", stroke: "#991b1b")
+        let reviews = makeRect(label: "⭐ Reviews Table\n═════\nid (unique number)\nuser_id (who wrote it)\nitem_id (about what)\nrating (1-5 stars)", x: 200, y: 560, w: 200, h: 110, bg: "#e0e7ff", stroke: "#3730a3")
         
-        elements += [users, items, orders, payments]
+        elements += [users, items, orders, payments, reviews]
         
-        elements.append(makeArrow(from: users, to: orders, label: "1:N"))
-        elements.append(makeHArrow(from: orders, to: payments, label: "1:1"))
-        elements.append(makeHArrow(from: users, to: items, label: "N:M"))
-        elements.append(makeArrow(from: items, to: payments, label: "ref"))
+        elements.append(makeArrow(from: users, to: orders, label: "1 user → many orders"))
+        elements.append(makeHArrow(from: orders, to: payments, label: "1 order → 1 payment"))
+        elements.append(makeHArrow(from: users, to: items, label: "users create items"))
+        elements.append(makeArrow(from: items, to: payments, label: "items in order"))
+        elements.append(makeArrow(from: users, to: reviews, label: "users write reviews"))
+        elements.append(makeArrow(from: items, to: reviews, label: "items get reviews"))
         
         return elements
     }
@@ -312,8 +321,8 @@ final class DiagramTemplates {
         let steps = extractSteps(prompt)
         var elements: [ExcalidrawElement] = []
         let cx: Double = 280
-        let startY: Double = 100
-        let gap: Double = 140
+        let startY: Double = 80
+        let gap: Double = 160  // more space for taller boxes
         
         // Alternate colors for visual variety
         let colors: [(bg: String, stroke: String)] = [
@@ -325,19 +334,27 @@ final class DiagramTemplates {
             ("#fee2e2", "#991b1b"),  // red
         ]
         
+        // Emojis to add visual interest per step
+        let emojis = ["🟢", "📋", "⚙️", "🔍", "💡", "🔄", "📦", "✅", "🚀", "📊"]
+        
         var nodes: [ExcalidrawElement] = []
         for (i, step) in steps.enumerated() {
             let y = startY + Double(i) * gap
             let c = colors[i % colors.count]
-            let node = makeRect(label: step, x: cx, y: y, bg: c.bg, stroke: c.stroke)
+            let emoji = emojis[i % emojis.count]
+            let cleanStep = step.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = "\(emoji) \(cleanStep)"
+            let node = makeRect(label: label, x: cx, y: y, w: 200, h: 70, bg: c.bg, stroke: c.stroke)
             nodes.append(node)
         }
         
         elements.append(contentsOf: nodes)
         
-        // Connect sequentially
+        // Connect sequentially with descriptive labels
+        let connectorLabels = ["then", "next", "leads to", "followed by", "then", "next"]
         for i in 0..<(nodes.count - 1) {
-            elements.append(makeArrow(from: nodes[i], to: nodes[i + 1]))
+            let lbl = connectorLabels[i % connectorLabels.count]
+            elements.append(makeArrow(from: nodes[i], to: nodes[i + 1], label: lbl))
         }
         
         return elements

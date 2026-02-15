@@ -9,7 +9,16 @@ import SwiftUI
 
 struct NativeCanvasView: View {
     var elements: [ExcalidrawElement]
-    @State private var appearing: Bool = false
+    
+    // ── Animation state ──────────────────────────────
+    /// How many elements are currently visible (increases one-by-one via timer)
+    @State private var visibleCount: Int = 0
+    /// Per-element opacity (0…1) for smooth fade-in
+    @State private var elementOpacities: [Double] = []
+    /// Timer that reveals the next element
+    @State private var revealTimer: Timer? = nil
+    
+    // ── Pan / Zoom ───────────────────────────────────
     @State private var scale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var lastDragOffset: CGSize = .zero
@@ -33,22 +42,20 @@ struct NativeCanvasView: View {
                 context.translateBy(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
                 context.scaleBy(x: scale, y: scale)
                 
-                // Draw grid only for the visible viewport (saves significant RAM & CPU)
+                // Draw grid only for the visible viewport
                 let gridSize: CGFloat = 40
                 let gridColor = Color.gray.opacity(0.15)
                 
-                // Calculate visible region based on current pan/zoom
                 let visibleWidth = size.width / scale
                 let visibleHeight = size.height / scale
                 let centerX = -(size.width / 2 + offset.width) / scale
                 let centerY = -(size.height / 2 + offset.height) / scale
-                let margin: CGFloat = gridSize * 2 // small margin beyond viewport
+                let margin: CGFloat = gridSize * 2
                 let minX = centerX - visibleWidth / 2 - margin
                 let maxX = centerX + visibleWidth / 2 + margin
                 let minY = centerY - visibleHeight / 2 - margin
                 let maxY = centerY + visibleHeight / 2 + margin
                 
-                // Snap to grid so lines align cleanly
                 let startX = (minX / gridSize).rounded(.down) * gridSize
                 let endX   = (maxX / gridSize).rounded(.up)   * gridSize
                 let startY = (minY / gridSize).rounded(.down) * gridSize
@@ -65,18 +72,17 @@ struct NativeCanvasView: View {
                 }
                 context.stroke(gridPath, with: .color(gridColor), lineWidth: 1 / scale)
                 
-                // Draw Elements with Animation
-                // We multiply the total elements by 'appearing' (0 or 1) to trigger updates,
-                // but for a true drawing effect we need a pervasive animation.
-                // Since Canvas is immediate mode, we'll use a specific approach:
-                // We assume 'appearing' triggers a transition.
-                
+                // ── Draw elements with per-element staggered opacity ──
                 for (index, element) in elements.enumerated() {
-                    // Simple stagger effect based on index
-                    // In a real app we'd use a timeline, here we just show all if appearing is true
-                    if appearing {
-                        drawElement(context: context, element: element, index: index)
-                    }
+                    // Only draw elements that have been revealed
+                    guard index < visibleCount else { break }
+                    let opacity = index < elementOpacities.count ? elementOpacities[index] : 0.0
+                    guard opacity > 0 else { continue }
+                    
+                    // Apply per-element opacity
+                    var ctx = context
+                    ctx.opacity = opacity
+                    drawElement(context: ctx, element: element, index: index)
                 }
             }
             .gesture(
@@ -97,18 +103,109 @@ struct NativeCanvasView: View {
             )
             .ignoresSafeArea()
             .onAppear {
-                withAnimation(.easeOut(duration: 0.8)) {
-                    appearing = true
-                }
+                centerOnDiagram(viewSize: geometry.size)
+                startRevealAnimation()
             }
             .onChange(of: elements.count) { _ in
-                // Re-trigger animation when elements change
-                appearing = false
-                withAnimation(.spring(response: 0.6, dampingFraction: 0.7)) {
-                    appearing = true
-                }
+                centerOnDiagram(viewSize: geometry.size)
+                startRevealAnimation()
+            }
+            .onChange(of: elements.map { $0.id }) { _ in
+                centerOnDiagram(viewSize: geometry.size)
+                startRevealAnimation()
             }
         }
+    }
+    
+    // ──────────────────────────────────────────
+    // MARK: - Auto-Center on Diagram
+    // ──────────────────────────────────────────
+    
+    /// Centers the viewport on the bounding box of all elements.
+    private func centerOnDiagram(viewSize: CGSize) {
+        guard !elements.isEmpty else { return }
+        
+        // Calculate bounding box of all non-arrow elements
+        var minX = Double.infinity, minY = Double.infinity
+        var maxX = -Double.infinity, maxY = -Double.infinity
+        
+        for el in elements {
+            let ex = el.x ?? 0
+            let ey = el.y ?? 0
+            let ew = el.width ?? 100
+            let eh = el.height ?? 60
+            
+            minX = min(minX, ex)
+            minY = min(minY, ey)
+            maxX = max(maxX, ex + ew)
+            maxY = max(maxY, ey + eh)
+        }
+        
+        let diagramWidth = maxX - minX
+        let diagramHeight = maxY - minY
+        let centerX = minX + diagramWidth / 2
+        let centerY = minY + diagramHeight / 2
+        
+        // Fit diagram in view with some padding
+        let paddingFactor = 0.85
+        let scaleX = (viewSize.width * paddingFactor) / max(1, diagramWidth)
+        let scaleY = (viewSize.height * paddingFactor) / max(1, diagramHeight)
+        let fitScale = min(scaleX, scaleY, 1.5) // don't zoom in more than 1.5×
+        
+        withAnimation(.easeOut(duration: 0.4)) {
+            scale = max(0.15, fitScale)
+            // The Canvas translates by (viewSize.width/2, viewSize.height/2),
+            // so we negate diagram center in scaled coordinates.
+            offset = CGSize(
+                width: -centerX * scale,
+                height: -centerY * scale
+            )
+            lastDragOffset = offset
+        }
+    }
+    
+    // ──────────────────────────────────────────
+    // MARK: - Reveal Animation
+    // ──────────────────────────────────────────
+    
+    /// Starts the element-by-element staggered reveal animation.
+    private func startRevealAnimation() {
+        // Stop any previous timer
+        revealTimer?.invalidate()
+        revealTimer = nil
+        
+        guard !elements.isEmpty else { return }
+        
+        // Reset state
+        visibleCount = 0
+        elementOpacities = Array(repeating: 0.0, count: elements.count)
+        
+        // Reveal one element every 0.12s — ensure main RunLoop
+        let interval: TimeInterval = 0.12
+        var currentIndex = 0
+        let totalElements = elements.count
+        
+        let timer = Timer(timeInterval: interval, repeats: true) { t in
+            DispatchQueue.main.async {
+                guard currentIndex < totalElements else {
+                    t.invalidate()
+                    return
+                }
+                
+                let idx = currentIndex
+                self.visibleCount = idx + 1
+                
+                withAnimation(.easeOut(duration: 0.35)) {
+                    if idx < self.elementOpacities.count {
+                        self.elementOpacities[idx] = 1.0
+                    }
+                }
+                
+                currentIndex += 1
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        revealTimer = timer
     }
     
     private func drawElement(context: GraphicsContext, element: ExcalidrawElement, index: Int) {
@@ -199,11 +296,11 @@ struct NativeCanvasView: View {
                     drawArrowHead(context: context, end: endPt, prev: prevPt, color: strokeColor)
                 }
                 
-                // Label
+                // Label on arrow with background pill for readability
                 if let label = element.label {
                     let midX = x + (points[0][0] + points.last![0]) / 2
                     let midY = y + (points[0][1] + points.last![1]) / 2
-                    drawText(context: context, text: label, at: CGPoint(x: midX, y: midY), color: strokeColor, background: true)
+                    drawText(context: context, text: label, at: CGPoint(x: midX, y: midY), color: strokeColor, fontSize: 11, weight: .semibold, background: true)
                 }
             }
             
@@ -213,21 +310,59 @@ struct NativeCanvasView: View {
     }
     
     private func drawLabel(context: GraphicsContext, element: ExcalidrawElement, rect: CGRect) {
-        if let label = element.label {
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            drawText(context: context, text: label, at: center, color: Color(hex: element.strokeColor ?? "#000000"))
+        guard let label = element.label else { return }
+        let color = Color(hex: element.strokeColor ?? "#000000")
+        let lines = label.components(separatedBy: "\n")
+        
+        if lines.count <= 1 {
+            // Single line — center it
+            drawText(context: context, text: label, at: CGPoint(x: rect.midX, y: rect.midY), color: color, fontSize: 13)
+        } else {
+            // Multi-line: stack lines vertically inside the rect
+            let lineHeight: CGFloat = 16
+            let totalHeight = CGFloat(lines.count) * lineHeight
+            let startY = rect.midY - totalHeight / 2 + lineHeight / 2
+            
+            for (i, line) in lines.enumerated() {
+                let y = startY + CGFloat(i) * lineHeight
+                let isSeparator = line.allSatisfy { $0 == "─" || $0 == "-" || $0 == "=" }
+                if isSeparator {
+                    // Draw a thin horizontal divider
+                    let dividerInset: CGFloat = 12
+                    var divPath = Path()
+                    divPath.move(to: CGPoint(x: rect.minX + dividerInset, y: y))
+                    divPath.addLine(to: CGPoint(x: rect.maxX - dividerInset, y: y))
+                    context.stroke(divPath, with: .color(color.opacity(0.3)), lineWidth: 1)
+                } else {
+                    let weight: Font.Weight = (i == 0) ? .semibold : .regular
+                    let size: CGFloat = (i == 0) ? 13 : 11
+                    drawText(context: context, text: line, at: CGPoint(x: rect.midX, y: y), color: color, fontSize: size, weight: weight)
+                }
+            }
         }
     }
     
     // Helper to draw text centered at a point
-    private func drawText(context: GraphicsContext, text: String, at point: CGPoint, color: Color, background: Bool = false) {
+    private func drawText(context: GraphicsContext, text: String, at point: CGPoint, color: Color, fontSize: CGFloat = 13, weight: Font.Weight = .medium, background: Bool = false) {
         let resolvedText = Text(text)
-            .font(.system(size: 14, weight: .medium, design: .rounded))
+            .font(.system(size: fontSize, weight: weight, design: .rounded))
             .foregroundColor(color)
         
-        // If background is needed (e.g., for arrows crossing lines), draw a small background rect
-        // BUT `context.resolve` doesn't give us size easily in draw call without layout.
-        // For simple MVP, we just draw the text.
+        if background {
+            // Draw a small pill background behind arrow labels for readability
+            let bgText = Text(text).font(.system(size: fontSize, weight: weight, design: .rounded))
+            let resolved = context.resolve(bgText)
+            let textSize = resolved.measure(in: CGSize(width: 300, height: 100))
+            let pillRect = CGRect(
+                x: point.x - textSize.width / 2 - 6,
+                y: point.y - textSize.height / 2 - 3,
+                width: textSize.width + 12,
+                height: textSize.height + 6
+            )
+            let pillPath = Path(roundedRect: pillRect, cornerRadius: 6)
+            context.fill(pillPath, with: .color(Color.white.opacity(0.9)))
+            context.stroke(pillPath, with: .color(Color.gray.opacity(0.2)), lineWidth: 0.5)
+        }
         
         context.draw(resolvedText, at: point, anchor: .center)
     }

@@ -45,6 +45,12 @@ final class MCPController: ObservableObject {
     
     private let maxTurns = 8
     private let tokensPerTurn = 384
+    /// Minimum elements for L1/L2 to be considered a real diagram (not just 1 box)
+    private let minDiagramElements = 4
+    /// Maximum refinement passes to improve diagram quality
+    private let maxRefinements = 2
+    /// Minimum quality score (0-100) to accept without refinement
+    private let qualityThreshold = 40
     
     // MARK: - Public API
     
@@ -66,26 +72,48 @@ final class MCPController: ObservableObject {
         logger.addLog("Trying Level 1 — Agentic tool-calling…", category: "MCP")
         let level1Success = await tryAgenticLoop(prompt: prompt, on: bridge)
         
-        if level1Success && bridge.canvasElements.count > 0 {
+        if level1Success && bridge.canvasElements.count >= minDiagramElements {
             fallbackLevel = 1
             logger.addLog("Level 1 succeeded with \(bridge.canvasElements.count) elements.", category: "MCP", type: .success)
             state = .done
             return
         }
         
+        // L1 produced too few elements — clear and try next level
+        if bridge.canvasElements.count > 0 && bridge.canvasElements.count < minDiagramElements {
+            logger.addLog("Level 1 only made \(bridge.canvasElements.count) element(s) — not enough for a diagram, clearing.", category: "MCP", type: .warning)
+            bridge.clearCanvas()
+        }
+        
         // ═══ Level 2: Simple One-Shot JSON Array ═══
         logger.addLog("Level 1 failed — trying Level 2 (simple JSON array)…", category: "MCP", type: .warning)
+        bridge.clearCanvas()  // ensure clean slate before L2
         let level2Success = await trySimpleOneShot(prompt: prompt, on: bridge)
         
-        if level2Success && bridge.canvasElements.count > 0 {
+        if level2Success && bridge.canvasElements.count >= minDiagramElements {
+            // ── Refinement loop: keep improving until quality is good enough ──
+            let score = diagramQualityScore(bridge.canvasElements)
+            logger.addLog("Level 2 initial quality: \(score)/100", category: "MCP")
+            
+            if score < qualityThreshold {
+                await refineCurrentDiagram(prompt: prompt, on: bridge)
+            }
+            
             fallbackLevel = 2
             logger.addLog("Level 2 succeeded with \(bridge.canvasElements.count) elements.", category: "MCP", type: .success)
             state = .done
             return
         }
         
+        // L2 produced too few elements — clear and use templates
+        if bridge.canvasElements.count > 0 && bridge.canvasElements.count < minDiagramElements {
+            logger.addLog("Level 2 only made \(bridge.canvasElements.count) element(s) — not enough, clearing.", category: "MCP", type: .warning)
+            bridge.clearCanvas()
+        }
+        
         // ═══ Level 3: Deterministic Template ═══
         logger.addLog("Level 2 failed — using Level 3 (deterministic template).", category: "MCP", type: .warning)
+        bridge.clearCanvas()  // ensure clean slate before L3
         let elements = DiagramTemplates.shared.generate(for: prompt)
         bridge.updateScene(with: elements)
         fallbackLevel = 3
@@ -188,7 +216,7 @@ final class MCPController: ObservableObject {
             let rawOutput = try await modelManager.generateWithContext(
                 systemPrompt: systemPrompt,
                 messages: messages,
-                maxTokens: 512
+                maxTokens: 1024
             )
             
             logger.addLog("L2: Got \(rawOutput.count) chars", category: "MCP")
@@ -209,6 +237,160 @@ final class MCPController: ObservableObject {
     private var isErrorState: Bool {
         if case .error = state { return true }
         return false
+    }
+    
+    // ──────────────────────────────────────────────
+    // MARK: - Diagram Quality Scoring
+    // ──────────────────────────────────────────────
+    
+    /// Scores a diagram 0-100 based on richness, variety, and structure.
+    /// Higher = better. Used to decide if refinement is needed.
+    private func diagramQualityScore(_ elements: [ExcalidrawElement]) -> Int {
+        var score = 0
+        
+        let nodes = elements.filter { ["rectangle", "diamond"].contains($0.type) }
+        let arrows = elements.filter { $0.type == "arrow" }
+        let diamonds = elements.filter { $0.type == "diamond" }
+        let labeledArrows = arrows.filter { $0.label != nil && !($0.label?.isEmpty ?? true) }
+        
+        // 1. Node count (0-25 pts): 6+ nodes is great
+        score += min(25, nodes.count * 4)
+        
+        // 2. Arrow count (0-15 pts): good diagrams have connections
+        score += min(15, arrows.count * 3)
+        
+        // 3. Has diamonds / decision nodes (0-15 pts): branching = better
+        score += min(15, diamonds.count * 8)
+        
+        // 4. Labeled arrows (0-10 pts): arrows with labels ("yes", "no", etc.) show detail
+        score += min(10, labeledArrows.count * 5)
+        
+        // 5. Horizontal variety (0-15 pts): not just a single vertical column
+        let uniqueX = Set(nodes.compactMap { $0.x.map { Int($0 / 80) } })
+        score += min(15, (uniqueX.count - 1) * 8) // 1 column = 0pts, 2+ = points
+        
+        // 6. Color variety (0-10 pts): using different colors
+        let uniqueColors = Set(nodes.compactMap { $0.backgroundColor })
+        score += min(10, (uniqueColors.count - 1) * 4)
+        
+        // 7. Label length (0-10 pts): descriptive labels are better
+        let avgLabelLen = nodes.compactMap { $0.label?.count }.reduce(0, +) / max(1, nodes.count)
+        score += min(10, avgLabelLen / 2)
+        
+        return min(100, max(0, score))
+    }
+    
+    // ──────────────────────────────────────────────
+    // MARK: - Iterative Refinement
+    // ──────────────────────────────────────────────
+    
+    /// Takes the current diagram and asks the LLM to add more elements to improve it.
+    /// Runs up to maxRefinements passes, each time showing the LLM what's on canvas.
+    private func refineCurrentDiagram(prompt: String, on bridge: Bridge) async {
+        for pass in 1...maxRefinements {
+            let currentScore = diagramQualityScore(bridge.canvasElements)
+            if currentScore >= qualityThreshold {
+                logger.addLog("Refinement pass \(pass): quality \(currentScore)/100 ≥ threshold — done.", category: "MCP", type: .success)
+                return
+            }
+            
+            logger.addLog("Refinement pass \(pass)/\(maxRefinements): quality \(currentScore)/100 — asking LLM to improve…", category: "MCP")
+            state = .thinking
+            agentThoughts.append("[Refine-\(pass)] Improving diagram (score: \(currentScore)/100)")
+            
+            // Build a description of what's currently on canvas
+            let currentNodes = bridge.canvasElements
+                .filter { ["rectangle", "diamond"].contains($0.type) }
+                .compactMap { $0.label }
+            
+            let improvements = suggestImprovements(bridge.canvasElements)
+            let refinementPrompt = SystemPromptBuilder.buildRefinement(
+                originalPrompt: prompt,
+                currentLabels: currentNodes,
+                improvements: improvements
+            )
+            
+            do {
+                let rawOutput = try await modelManager.generateWithContext(
+                    systemPrompt: refinementPrompt,
+                    messages: [ChatMessage(role: .user, content: "Add more detail to this \(prompt) diagram. \(improvements)")],
+                    maxTokens: 1024
+                )
+                
+                logger.addLog("Refine pass \(pass): got \(rawOutput.count) chars", category: "MCP")
+                
+                // Parse the new elements
+                let tempBridge = Bridge()
+                tempBridge.handleLLMOutput(rawOutput)
+                
+                if tempBridge.canvasElements.count >= 2 {
+                    // Merge: keep existing elements + add new ones with offset
+                    var merged = bridge.canvasElements
+                    let existingLabels = Set(merged.compactMap { $0.label?.lowercased() })
+                    
+                    // Find the max Y of existing elements to place new ones below or to the side
+                    let maxY = merged.compactMap { ($0.y ?? 0) + ($0.height ?? 60) }.max() ?? 400
+                    let maxX = merged.compactMap { ($0.x ?? 0) + ($0.width ?? 160) }.max() ?? 400
+                    
+                    for var newEl in tempBridge.canvasElements {
+                        // Skip duplicates (same label already exists)
+                        if let label = newEl.label?.lowercased(), existingLabels.contains(label) {
+                            continue
+                        }
+                        
+                        // Position new nodes: try to the right of existing diagram if it's all vertical
+                        let uniqueX = Set(merged.filter { ["rectangle", "diamond"].contains($0.type) }.compactMap { $0.x.map { Int($0 / 80) } })
+                        if uniqueX.count <= 1 && newEl.type != "arrow" {
+                            // Current diagram is single-column — place new nodes to the right
+                            newEl.x = maxX + 60
+                        } else if newEl.type != "arrow" {
+                            // Place below existing
+                            newEl.y = (newEl.y ?? 0) + maxY + 20
+                        }
+                        
+                        merged.append(newEl)
+                    }
+                    
+                    // Cap at max elements
+                    if merged.count > 80 { merged = Array(merged.prefix(80)) }
+                    
+                    bridge.updateScene(with: merged)
+                    logger.addLog("Refine pass \(pass): merged to \(merged.count) elements", category: "MCP", type: .success)
+                } else {
+                    logger.addLog("Refine pass \(pass): LLM returned too few new elements — skipping", category: "MCP", type: .warning)
+                }
+                
+            } catch {
+                logger.addLog("Refine pass \(pass) error: \(error.localizedDescription)", category: "MCP", type: .error)
+                return
+            }
+        }
+    }
+    
+    /// Analyzes current diagram and suggests what's missing.
+    private func suggestImprovements(_ elements: [ExcalidrawElement]) -> String {
+        var suggestions: [String] = []
+        
+        let nodes = elements.filter { ["rectangle", "diamond"].contains($0.type) }
+        let diamonds = elements.filter { $0.type == "diamond" }
+        let arrows = elements.filter { $0.type == "arrow" }
+        let labeledArrows = arrows.filter { $0.label != nil && !($0.label?.isEmpty ?? true) }
+        let uniqueX = Set(nodes.compactMap { $0.x.map { Int($0 / 80) } })
+        
+        if diamonds.isEmpty {
+            suggestions.append("Add diamond decision nodes with Yes/No branches")
+        }
+        if labeledArrows.isEmpty {
+            suggestions.append("Add labels on arrows like 'request', 'response', 'sends data'")
+        }
+        if uniqueX.count <= 1 {
+            suggestions.append("Add nodes at different x positions to create branching")
+        }
+        if nodes.count < 6 {
+            suggestions.append("Add more boxes for sub-components")
+        }
+        
+        return suggestions.isEmpty ? "Add more detail and structure." : suggestions.joined(separator: ". ") + "."
     }
     
     // ──────────────────────────────────────────────
