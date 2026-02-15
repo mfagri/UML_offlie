@@ -11,6 +11,7 @@ struct ContentView: View {
     @StateObject private var modelManager = ModelManager.shared
     @StateObject private var bridge = Bridge()
     @StateObject private var logger = LogManager.shared
+    @StateObject private var mcpController = MCPController()
     
     @State private var prompt: String = ""
     /// Chat messages — capped to limit memory usage
@@ -306,84 +307,30 @@ struct ContentView: View {
         let userMsg = ChatMessage(role: .user, content: text)
         messages.append(userMsg)
         
+        // Launch the MCP Agentic Loop
         Task {
-            do {
-                // 1. Construct System Prompt with Tools
-                let systemPrompt = """
-                You are a pure Visual Diagram Generator.
-                Your ONLY job is to generate a JSON array that represents a flowchart or diagram.
-                
-                ### CRITICAL INSTRUCTION:
-                - **NO EXPLANATIONS**. **NO CODE**. **NO SCHEMAS**. **NO MARKDOWN TABLES**.
-                - If the user asks for an "API Architecture", DO NOT write a JSON schema. DRAW IT using rectangles and arrows (e.g., Client -> API -> DB).
-                
-                ### OUTPUT FORMAT:
-                You must output a SINGLE JSON Array containing the diagram elements.
-                
-                ```json
-                [
-                  { "type": "rectangle", "x": 100, "y": 100, "width": 120, "height": 60, "label": "Client", "backgroundColor": "#dbeafe", "strokeColor": "#1e40af" },
-                  { "type": "arrow", "points": [[160, 160], [160, 250]], "strokeColor": "#94a3b8", "label": "GET /users" },
-                  { "type": "rectangle", "x": 100, "y": 250, "width": 120, "height": 60, "label": "API Server", "backgroundColor": "#fef9c3", "strokeColor": "#854d0e" }
-                ]
-                ```
-                
-                ### RULES:
-                1. **Layout**: You are a layout engine. Calculate X/Y coordinates carefully.
-                   - **Spacing**: Keep elements at least 150 pixels apart to avoid overlap.
-                   - **Flow**: generally top-to-bottom.
-                   - **Alignment**: Center items relevant to each other.
-                2. **Elements**:
-                   - Use "rectangle" for components, steps, or actors.
-                   - Use "diamond" for decisions or gateways.
-                   - Use "arrow" for data flow or connections.
-                3. **Styling**:
-                   - Use professional colors (Blue/Slate/Green).
-                   - Make it look like a high-quality architecture diagram.
-                
-                ### VALID TYPES (Use ONLY these):
-                - "rectangle" (properties: x, y, width, height, label, backgroundColor, strokeColor)
-                - "diamond" (properties: x, y, width, height, label, backgroundColor, strokeColor)
-                - "arrow" (properties: points, label, strokeColor)
-                
-                IMPORTANT: Output ONLY the valid JSON block.
-                """
-                
-                logger.addLog("Generating...", category: "AI")
-                
-                // 2. Generate
-                let response = try await modelManager.generateWithContext(
-                    systemPrompt: systemPrompt,
-                    sessionId: nil,
-                    messages: messages,
-                    memorySummary: nil
-                )
-                
-                logger.addLog("Generated", category: "AI", type: .success)
-                
-                // 3. Add AI Response
-                let aiMsg = ChatMessage(role: .assistant, content: response)
-                await MainActor.run {
-                    messages.append(aiMsg)
-                    // Trim old messages to cap memory
-                    if messages.count > Self.maxMessages {
-                        messages = Array(messages.suffix(Self.maxMessages))
-                    }
-                    isDrawing = false
+            await mcpController.run(prompt: text, on: bridge)
+            
+            await MainActor.run {
+                // Record the final state in chat history
+                let summary: String
+                switch mcpController.state {
+                case .done:
+                    let count = bridge.canvasElements.count
+                    let level = mcpController.fallbackLevel
+                    let method = level == 1 ? "AI agent" : (level == 2 ? "AI one-shot" : "smart template")
+                    summary = "Drew \(count) element(s) via \(method)."
+                case .error(let msg):
+                    summary = "Error: \(msg)"
+                default:
+                    summary = "Agent finished."
                 }
                 
-                // 4. Send to Bridge
-                await MainActor.run {
-                    bridge.handleLLMOutput(response)
+                messages.append(ChatMessage(role: .assistant, content: summary))
+                if messages.count > Self.maxMessages {
+                    messages = Array(messages.suffix(Self.maxMessages))
                 }
-                
-            } catch {
-                print("Error: \(error)")
-                logger.addLog("Error: \(error.localizedDescription)", category: "Error", type: .error)
-                await MainActor.run {
-                    messages.append(ChatMessage(role: .assistant, content: "Error: \(error.localizedDescription)"))
-                    isDrawing = false
-                }
+                isDrawing = false
             }
         }
     }

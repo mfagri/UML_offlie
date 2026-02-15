@@ -162,7 +162,7 @@ class ModelManager: ObservableObject {
     @Published var modelInfo: ModelInfo?
     @Published var error: ModelError?
     @Published var isGenerating: Bool = false
-    @Published var selectedModel: AvailableModel = .llama3_2_1B_4bit
+    @Published var selectedModel: AvailableModel = .qwen2_5_1_5B
     
     private var modelContainer: ModelContainer?
     private lazy var hub = HubApi(downloadBase: URL.documentsDirectory.appending(path: "huggingface"))

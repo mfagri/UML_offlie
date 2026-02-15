@@ -21,7 +21,28 @@ class Bridge: ObservableObject {
     // MARK: - Initialization
     init() {}
     
-    // MARK: - API
+    // MARK: - Element CRUD (used by ToolRegistry)
+    
+    /// Appends a single element and publishes the change.
+    func addElement(_ element: ExcalidrawElement) {
+        canvasElements.append(element)
+        LogManager.shared.addLog("+ \(element.type) '\(element.label ?? "-")' id=\(element.id.prefix(8))", category: "Bridge")
+    }
+    
+    /// Replaces the element at a given index (used for update_element).
+    func replaceElement(at index: Int, with element: ExcalidrawElement) {
+        guard canvasElements.indices.contains(index) else { return }
+        canvasElements[index] = element
+        LogManager.shared.addLog("~ Updated '\(element.label ?? "-")' id=\(element.id.prefix(8))", category: "Bridge")
+    }
+    
+    /// Removes all elements from the canvas.
+    func clearCanvas() {
+        canvasElements.removeAll()
+        LogManager.shared.addLog("Canvas cleared", category: "Bridge")
+    }
+    
+    // MARK: - Legacy Bulk API
     
     /// Parses the raw LLM output and executes detected tool calls.
     /// This is where the magic happens: LLM -> Tool Call -> Native Canvas
