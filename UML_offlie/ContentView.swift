@@ -113,27 +113,50 @@ struct ContentView: View {
                 
                 // Improve Button — shown when a diagram exists and agent is idle
                 if !bridge.canvasElements.isEmpty && !mcpController.phase.isActive {
-                    Button(action: improveDiagram) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text("Improve")
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 8)
-                        .background(
-                            LinearGradient(
-                                colors: [Color(hex: "2b4bee"), Color(hex: "60a5fa")],
-                                startPoint: .leading,
-                                endPoint: .trailing
+                    HStack(spacing: 10) {
+                        // Refresh button — re-layout & re-render the diagram
+                        Button(action: refreshDiagram) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text("Refresh")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundColor(Color(hex: "334155"))
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.9))
+                            .cornerRadius(20)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20)
+                                    .stroke(Color(hex: "cbd5e1"), lineWidth: 1)
                             )
-                        )
-                        .cornerRadius(20)
-                        .shadow(color: Color(hex: "2b4bee").opacity(0.25), radius: 8, x: 0, y: 4)
+                            .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
+                        }
+                        
+                        // Improve button
+                        Button(action: improveDiagram) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 14, weight: .semibold))
+                                Text("Improve")
+                                    .font(.system(size: 13, weight: .semibold))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .background(
+                                LinearGradient(
+                                    colors: [Color(hex: "2b4bee"), Color(hex: "60a5fa")],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .cornerRadius(20)
+                            .shadow(color: Color(hex: "2b4bee").opacity(0.25), radius: 8, x: 0, y: 4)
+                        }
+                        .disabled(modelManager.isGenerating)
                     }
-                    .disabled(modelManager.isGenerating)
                     .padding(.bottom, 8)
                     .transition(.scale.combined(with: .opacity))
                 }
@@ -249,6 +272,11 @@ struct ContentView: View {
                 isDrawing = false
             }
         }
+    }
+    
+    /// Re-runs the layout pipeline and re-renders the current diagram without calling the LLM.
+    private func refreshDiagram() {
+        bridge.reLayoutAll()
     }
 }
 
