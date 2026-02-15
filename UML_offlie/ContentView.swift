@@ -19,17 +19,6 @@ struct ContentView: View {
     private static let maxMessages = 20
     @State private var isDrawing: Bool = false
     
-    // Tools State
-    @State private var selectedTool: Tool = .cursor
-    
-    enum Tool: String, CaseIterable {
-        case cursor = "cursorarrow"
-        case rectangle = "rectangle"
-        case diamond = "diamond"
-        case arrow = "arrow.right" // Fixed: 'arrow' is not a valid symbol
-        case text = "text.cursor"
-    }
-    
     var body: some View {
         ZStack(alignment: .top) {
             // MARK: - Layer 0: Background & Canvas
@@ -48,20 +37,9 @@ struct ContentView: View {
             
             // MARK: - Layer 1: Top Navigation
             HStack {
-                // Back Button
-                Button(action: {}) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(Color(hex: "475569")) // slate-600
-                        .frame(width: 40, height: 40)
-                        .background(Color.white.opacity(0.5))
-                        .clipShape(Circle())
-                }
-                
-                Text("Canvas 1")
-                    .font(.system(size: 20, weight: .semibold, design: .default)) // Inter-like
+                Text("UML Offline")
+                    .font(.system(size: 20, weight: .semibold, design: .default))
                     .foregroundColor(Color(hex: "0f172a")) // slate-900
-                    .padding(.leading, 8)
                 
                 Spacer()
                 
@@ -102,73 +80,7 @@ struct ContentView: View {
                 ], startPoint: .top, endPoint: .bottom)
             )
             
-            // MARK: - Layer 2: Floating Tools (Left)
-            VStack(spacing: 12) {
-                // Pointer
-                ToolButton(icon: "cursorarrow", isSelected: selectedTool == .cursor) { selectedTool = .cursor }
-                // Pen (Edit) - Primary Color
-                Button(action: {}) {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 20))
-                        .foregroundColor(.white)
-                        .frame(width: 44, height: 44)
-                        .background(Color(hex: "2b4bee")) // Primary Blue
-                        .clipShape(Circle())
-                        .shadow(color: Color(hex: "2b4bee").opacity(0.3), radius: 8, x: 0, y: 4)
-                        .scaleEffect(1.1)
-                }
-                // Box
-                ToolButton(icon: "square", isSelected: selectedTool == .rectangle) { selectedTool = .rectangle }
-                // Diamond
-                ToolButton(icon: "diamond", isSelected: selectedTool == .diamond) { selectedTool = .diamond }
-                // Arrow
-                ToolButton(icon: "arrow.right", isSelected: selectedTool == .arrow) { selectedTool = .arrow }
-            }
-            .padding(.leading, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(maxHeight: .infinity, alignment: .center)
-            
-            // MARK: - Layer 3: Floating Controls (Right)
-            VStack(spacing: 12) {
-                // Play Button
-                VStack(spacing: 8) {
-                    Button(action: { /* Run */ }) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 20))
-                            .foregroundColor(.white)
-                            .frame(width: 32, height: 32)
-                            .background(Color(hex: "2b4bee")) // Primary
-                            .clipShape(Circle())
-                            .shadow(color: Color(hex: "2b4bee").opacity(0.3), radius: 4)
-                    }
-                    
-                    // Vertical Bar Mock
-                    Capsule()
-                        .fill(Color(hex: "e2e8f0")) // slate-200
-                        .frame(width: 4, height: 60)
-                        .overlay(
-                            VStack {
-                                Spacer()
-                                Capsule()
-                                    .fill(Color(hex: "2b4bee").opacity(0.3)) // primary/30
-                                    .frame(height: 45)
-                            }
-                        )
-                    
-                    Text("1x")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(Color(hex: "64748b")) // slate-500
-                }
-                .padding(8)
-                .background(.ultraThinMaterial)
-                .cornerRadius(16)
-                .shadow(color: Color.black.opacity(0.05), radius: 10)
-                
-                Spacer().frame(height: 10)
-            }
-            .padding(.trailing, 16)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.top, 100)
+
             
             // MARK: - Layer 4: Bottom Input Bar
             VStack {
@@ -201,18 +113,11 @@ struct ContentView: View {
                 
                 // Input Container
                 HStack(spacing: 0) {
-                    // AI Sparkle Button
-                    Button(action: {}) {
-                        LinearGradient(colors: [Color(hex: "2b4bee"), Color(hex: "60a5fa")], startPoint: .bottomLeading, endPoint: .topTrailing)
-                            .mask(Image(systemName: "sparkles").font(.system(size: 20)))
-                            .frame(width: 40, height: 40)
-                            .background(
-                                LinearGradient(colors: [Color(hex: "2b4bee"), Color(hex: "60a5fa")], startPoint: .bottomLeading, endPoint: .topTrailing)
-                                    .opacity(0.1)
-                            )
-                            .clipShape(Circle())
-                    }
-                    .padding(.leading, 6)
+                    // AI icon (decorative)
+                    LinearGradient(colors: [Color(hex: "2b4bee"), Color(hex: "60a5fa")], startPoint: .bottomLeading, endPoint: .topTrailing)
+                        .mask(Image(systemName: "sparkles").font(.system(size: 20)))
+                        .frame(width: 40, height: 40)
+                        .padding(.leading, 6)
                     
                     // Text Field
                     TextField("Describe a flow to generate...", text: $prompt)
@@ -222,21 +127,13 @@ struct ContentView: View {
                         .submitLabel(.send)
                         .onSubmit { if !prompt.isEmpty { sendMessage() } }
                     
-                    // Mic
-                    Button(action: {}) {
-                        Image(systemName: "mic")
-                            .font(.system(size: 20))
-                            .foregroundColor(Color(hex: "64748b")) // slate-500
-                            .frame(width: 40, height: 40)
-                    }
-                    
                     // Send Button
                     Button(action: sendMessage) {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 18, weight: .bold))
-                            .foregroundColor(modelManager.isGenerating ? .gray : .white) // Fixed: White icon
+                            .foregroundColor(modelManager.isGenerating ? .gray : .white)
                             .frame(width: 40, height: 40)
-                            .background(modelManager.isGenerating ? Color.gray.opacity(0.3) : Color(hex: "0f172a")) // slate-900
+                            .background(modelManager.isGenerating ? Color.gray.opacity(0.3) : Color(hex: "0f172a"))
                             .clipShape(Circle())
                     }
                     .padding(.trailing, 4)
@@ -319,27 +216,6 @@ struct ContentView: View {
 }
 
 // MARK: - Subviews & Extensions
-
-struct ToolButton: View {
-    let icon: String
-    let isSelected: Bool
-    let action: () -> Void
-    
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 18))
-                .foregroundColor(isSelected ? Color.blue : Color(hex: "475569"))
-                .frame(width: 44, height: 44)
-                .background(isSelected ? Color.blue.opacity(0.1) : Color.white)
-                .clipShape(Circle())
-                .shadow(color: Color.black.opacity(0.05), radius: 4, x: 0, y: 2)
-                .overlay(
-                    Circle().stroke(Color(hex: "f1f5f9"), lineWidth: 1)
-                )
-        }
-    }
-}
 
 // Custom Grid Pattern Shape
 struct GridPattern: Shape {
