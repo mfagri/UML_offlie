@@ -6,6 +6,14 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		CF9F8D802F3FBF3900E3D037 /* MLXEmbedders in Frameworks */ = {isa = PBXBuildFile; productRef = CF9F8D7F2F3FBF3900E3D037 /* MLXEmbedders */; };
+		CF9F8D822F3FBF3900E3D037 /* MLXLLM in Frameworks */ = {isa = PBXBuildFile; productRef = CF9F8D812F3FBF3900E3D037 /* MLXLLM */; };
+		CF9F8D842F3FBF3900E3D037 /* MLXLMCommon in Frameworks */ = {isa = PBXBuildFile; productRef = CF9F8D832F3FBF3900E3D037 /* MLXLMCommon */; };
+		CF9F8D862F3FBF3900E3D037 /* MLXVLM in Frameworks */ = {isa = PBXBuildFile; productRef = CF9F8D852F3FBF3900E3D037 /* MLXVLM */; };
+		CF9F8D882F3FBF3900E3D037 /* StableDiffusion in Frameworks */ = {isa = PBXBuildFile; productRef = CF9F8D872F3FBF3900E3D037 /* StableDiffusion */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		CF9F8D5C2F3FBB4200E3D037 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -52,6 +60,11 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CF9F8D822F3FBF3900E3D037 /* MLXLLM in Frameworks */,
+				CF9F8D842F3FBF3900E3D037 /* MLXLMCommon in Frameworks */,
+				CF9F8D862F3FBF3900E3D037 /* MLXVLM in Frameworks */,
+				CF9F8D802F3FBF3900E3D037 /* MLXEmbedders in Frameworks */,
+				CF9F8D882F3FBF3900E3D037 /* StableDiffusion in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -112,6 +125,11 @@
 			);
 			name = UML_offlie;
 			packageProductDependencies = (
+				CF9F8D7F2F3FBF3900E3D037 /* MLXEmbedders */,
+				CF9F8D812F3FBF3900E3D037 /* MLXLLM */,
+				CF9F8D832F3FBF3900E3D037 /* MLXLMCommon */,
+				CF9F8D852F3FBF3900E3D037 /* MLXVLM */,
+				CF9F8D872F3FBF3900E3D037 /* StableDiffusion */,
 			);
 			productName = UML_offlie;
 			productReference = CF9F8D4E2F3FBB4000E3D037 /* UML_offlie.app */;
@@ -195,6 +213,9 @@
 			);
 			mainGroup = CF9F8D452F3FBB4000E3D037;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				CF9F8D7E2F3FBF3900E3D037 /* XCRemoteSwiftPackageReference "mlx-swift-examples" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = CF9F8D4F2F3FBB4000E3D037 /* Products */;
 			projectDirPath = "";
@@ -558,6 +579,45 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		CF9F8D7E2F3FBF3900E3D037 /* XCRemoteSwiftPackageReference "mlx-swift-examples" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift-examples";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.29.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		CF9F8D7F2F3FBF3900E3D037 /* MLXEmbedders */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CF9F8D7E2F3FBF3900E3D037 /* XCRemoteSwiftPackageReference "mlx-swift-examples" */;
+			productName = MLXEmbedders;
+		};
+		CF9F8D812F3FBF3900E3D037 /* MLXLLM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CF9F8D7E2F3FBF3900E3D037 /* XCRemoteSwiftPackageReference "mlx-swift-examples" */;
+			productName = MLXLLM;
+		};
+		CF9F8D832F3FBF3900E3D037 /* MLXLMCommon */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CF9F8D7E2F3FBF3900E3D037 /* XCRemoteSwiftPackageReference "mlx-swift-examples" */;
+			productName = MLXLMCommon;
+		};
+		CF9F8D852F3FBF3900E3D037 /* MLXVLM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CF9F8D7E2F3FBF3900E3D037 /* XCRemoteSwiftPackageReference "mlx-swift-examples" */;
+			productName = MLXVLM;
+		};
+		CF9F8D872F3FBF3900E3D037 /* StableDiffusion */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CF9F8D7E2F3FBF3900E3D037 /* XCRemoteSwiftPackageReference "mlx-swift-examples" */;
+			productName = StableDiffusion;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = CF9F8D462F3FBB4000E3D037 /* Project object */;
 }
