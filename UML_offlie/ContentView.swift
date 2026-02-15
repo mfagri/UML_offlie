@@ -10,7 +10,6 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var modelManager = ModelManager.shared
     @StateObject private var bridge = Bridge()
-    @StateObject private var logger = LogManager.shared
     @StateObject private var mcpController = MCPController()
     
     @State private var prompt: String = ""
@@ -19,7 +18,6 @@ struct ContentView: View {
     /// Max messages to keep in memory
     private static let maxMessages = 20
     @State private var isDrawing: Bool = false
-    @State private var showLogs: Bool = true
     
     // Tools State
     @State private var selectedTool: Tool = .cursor
@@ -167,17 +165,6 @@ struct ContentView: View {
                 .shadow(color: Color.black.opacity(0.05), radius: 10)
                 
                 Spacer().frame(height: 10)
-                 
-                // Toggle Logs
-                Button(action: { showLogs.toggle() }) {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 18))
-                        .foregroundColor(Color(hex: "475569"))
-                        .frame(width: 40, height: 40)
-                        .background(Color.white)
-                        .clipShape(Circle())
-                        .shadow(color: Color.black.opacity(0.1), radius: 4)
-                }
             }
             .padding(.trailing, 16)
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -267,16 +254,11 @@ struct ContentView: View {
                 .padding(.bottom, 30)
             }
             
-            // MARK: - Logs Overlay
-            if showLogs {
-                LogsView(logger: logger)
-                    .frame(width: 340, height: 240)
-                    .background(.ultraThinMaterial)
-                    .cornerRadius(16)
-                    .shadow(color: Color.black.opacity(0.1), radius: 10)
-                    .padding(.trailing, 20)
-                    .padding(.top, 140)
-                    .frame(maxWidth: .infinity, alignment: .topTrailing)
+            // MARK: - Generation Progress Overlay
+            if mcpController.phase.isActive {
+                GenerationProgressView(phase: mcpController.phase)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .animation(.easeInOut(duration: 0.3), value: mcpController.phase.isActive)
             }
         }
     }
@@ -301,7 +283,7 @@ struct ContentView: View {
         // Hide keyboard
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         
-        logger.addLog("Input: \(text)", category: "User Action")
+        LogManager.shared.addLog("Input: \(text)", category: "User Action")
         
         // Add user message
         let userMsg = ChatMessage(role: .user, content: text)
@@ -409,47 +391,72 @@ extension Color {
 }
 
 
-// MARK: - Logs View
-struct LogsView: View {
-    @ObservedObject var logger: LogManager
+// MARK: - Generation Progress View
+struct GenerationProgressView: View {
+    let phase: GenerationPhase
+    @State private var dotCount = 0
+    
+    private let timer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     
     var body: some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Text("Debug Logs")
-                    .font(.headline)
-                Spacer()
+        VStack {
+            HStack(spacing: 12) {
+                // Animated icon
+                Image(systemName: phase.icon)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [Color(hex: "2b4bee"), Color(hex: "60a5fa")],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .symbolEffect(.pulse, isActive: phase.isActive)
                 
-                Button("Clear") {
-                    logger.clear()
-                }
-                .font(.caption)
-            }
-            .padding(8)
-            .background(Color.gray.opacity(0.2))
-            
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(logger.logs.reversed()) { log in
-                        HStack(alignment: .top) {
-                            Text(log.timestamp, style: .time)
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                            
-                            Text("[\(log.category)]")
-                                .font(.caption2)
-                                .fontWeight(.bold)
-                                .foregroundColor(log.type.color)
-                            
-                            Text(log.message)
-                                .font(.caption)
-                                .lineLimit(3)
-                        }
-                        .padding(.horizontal, 8)
-                        Divider()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(phase.label)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Color(hex: "1e293b"))
+                    
+                    if phase.isActive {
+                        // Animated dots
+                        Text(String(repeating: ".", count: dotCount + 1))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Color(hex: "64748b"))
+                            .onReceive(timer) { _ in
+                                dotCount = (dotCount + 1) % 3
+                            }
                     }
                 }
+                
+                Spacer()
+                
+                if phase.isActive {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: Color(hex: "2b4bee")))
+                        .scaleEffect(0.8)
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(.ultraThinMaterial)
+            .cornerRadius(16)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color(hex: "2b4bee").opacity(0.3), Color(hex: "60a5fa").opacity(0.1)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: Color(hex: "2b4bee").opacity(0.1), radius: 12, x: 0, y: 4)
+            .padding(.horizontal, 60)
+            .padding(.top, 80)
+            
+            Spacer()
         }
     }
 }

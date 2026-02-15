@@ -25,6 +25,52 @@ enum AgentState: Equatable {
     case error(String)
 }
 
+// MARK: - Generation Phase (user-facing)
+
+enum GenerationPhase: Equatable {
+    case idle
+    case loadingModel
+    case analyzing
+    case creatingDiagram(level: Int)   // 1, 2, or 3
+    case parsingResult
+    case refining(pass: Int, total: Int)
+    case finishing
+    case done(elementCount: Int)
+    case failed(String)
+    
+    var label: String {
+        switch self {
+        case .idle:                      return ""
+        case .loadingModel:              return "Loading AI model…"
+        case .analyzing:                 return "Analyzing your request…"
+        case .creatingDiagram(let l):    return l == 1 ? "Creating diagram (agentic)…" : l == 2 ? "Creating diagram…" : "Building from template…"
+        case .parsingResult:             return "Parsing diagram data…"
+        case .refining(let p, let t):    return "Improving diagram (\(p)/\(t))…"
+        case .finishing:                 return "Finalizing layout…"
+        case .done(let n):               return "Done — \(n) elements"
+        case .failed(let msg):           return "Error: \(msg)"
+        }
+    }
+    
+    var icon: String {
+        switch self {
+        case .idle:              return "circle"
+        case .loadingModel:      return "arrow.down.circle"
+        case .analyzing:         return "brain"
+        case .creatingDiagram:   return "wand.and.stars"
+        case .parsingResult:     return "doc.text.magnifyingglass"
+        case .refining:          return "arrow.triangle.2.circlepath"
+        case .finishing:         return "checkmark.circle"
+        case .done:              return "checkmark.seal.fill"
+        case .failed:            return "exclamationmark.triangle"
+        }
+    }
+    
+    var isActive: Bool {
+        switch self { case .idle, .done, .failed: return false; default: return true }
+    }
+}
+
 // MARK: - MCP Controller
 
 @MainActor
@@ -33,6 +79,7 @@ final class MCPController: ObservableObject {
     // MARK: Published State
     
     @Published var state: AgentState = .idle
+    @Published var phase: GenerationPhase = .idle
     @Published var turnCount: Int = 0
     @Published var agentThoughts: [String] = []
     @Published var fallbackLevel: Int = 0  // 0 = not started, 1/2/3 = which level succeeded
@@ -62,6 +109,7 @@ final class MCPController: ObservableObject {
         }
         
         state = .thinking
+        phase = .loadingModel
         turnCount = 0
         agentThoughts = []
         fallbackLevel = 0
@@ -69,13 +117,16 @@ final class MCPController: ObservableObject {
         logger.addLog("Agent started for: \"\(prompt)\"", category: "MCP")
         
         // ═══ Level 1: Agentic Loop ═══
+        phase = .analyzing
         logger.addLog("Trying Level 1 — Agentic tool-calling…", category: "MCP")
         let level1Success = await tryAgenticLoop(prompt: prompt, on: bridge)
         
         if level1Success && bridge.canvasElements.count >= minDiagramElements {
             fallbackLevel = 1
+            phase = .finishing
             logger.addLog("Level 1 succeeded with \(bridge.canvasElements.count) elements.", category: "MCP", type: .success)
             state = .done
+            phase = .done(elementCount: bridge.canvasElements.count)
             return
         }
         
@@ -86,12 +137,14 @@ final class MCPController: ObservableObject {
         }
         
         // ═══ Level 2: Simple One-Shot JSON Array ═══
+        phase = .creatingDiagram(level: 2)
         logger.addLog("Level 1 failed — trying Level 2 (simple JSON array)…", category: "MCP", type: .warning)
         bridge.clearCanvas()  // ensure clean slate before L2
         let level2Success = await trySimpleOneShot(prompt: prompt, on: bridge)
         
         if level2Success && bridge.canvasElements.count >= minDiagramElements {
             // ── Refinement loop: keep improving until quality is good enough ──
+            phase = .parsingResult
             let score = diagramQualityScore(bridge.canvasElements)
             logger.addLog("Level 2 initial quality: \(score)/100", category: "MCP")
             
@@ -99,9 +152,11 @@ final class MCPController: ObservableObject {
                 await refineCurrentDiagram(prompt: prompt, on: bridge)
             }
             
+            phase = .finishing
             fallbackLevel = 2
             logger.addLog("Level 2 succeeded with \(bridge.canvasElements.count) elements.", category: "MCP", type: .success)
             state = .done
+            phase = .done(elementCount: bridge.canvasElements.count)
             return
         }
         
@@ -112,6 +167,7 @@ final class MCPController: ObservableObject {
         }
         
         // ═══ Level 3: Deterministic Template ═══
+        phase = .creatingDiagram(level: 3)
         logger.addLog("Level 2 failed — using Level 3 (deterministic template).", category: "MCP", type: .warning)
         bridge.clearCanvas()  // ensure clean slate before L3
         let elements = DiagramTemplates.shared.generate(for: prompt)
@@ -120,11 +176,13 @@ final class MCPController: ObservableObject {
         logger.addLog("Level 3 generated \(elements.count) elements from template.", category: "MCP", type: .success)
         agentThoughts.append("[Template] Generated diagram for: \(prompt)")
         state = .done
+        phase = .done(elementCount: elements.count)
     }
     
     /// Resets the controller to idle.
     func reset() {
         state = .idle
+        phase = .idle
         turnCount = 0
         agentThoughts = []
         fallbackLevel = 0
@@ -144,6 +202,7 @@ final class MCPController: ObservableObject {
         while turnCount < maxTurns {
             turnCount += 1
             state = .thinking
+            phase = .creatingDiagram(level: 1)
             
             do {
                 let rawOutput = try await modelManager.generateWithContext(
@@ -296,6 +355,7 @@ final class MCPController: ObservableObject {
             
             logger.addLog("Refinement pass \(pass)/\(maxRefinements): quality \(currentScore)/100 — asking LLM to improve…", category: "MCP")
             state = .thinking
+            phase = .refining(pass: pass, total: maxRefinements)
             agentThoughts.append("[Refine-\(pass)] Improving diagram (score: \(currentScore)/100)")
             
             // Build a description of what's currently on canvas
